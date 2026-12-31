@@ -69,7 +69,7 @@ test("indexUsage keys podman system df by the type name it prints", () => {
   eq(usage["Local Volumes"].count, 30)
   eq(usage["Build Cache"].reclaimableBytes, 32.47e9)
   ok(!usage["Networks"])
-  eq(Model.indexUsage(null), {})
+  eq(Object.keys(Model.indexUsage(null)), [])
 })
 
 test("usageFor maps a tab onto the row podman system df calls it", () => {

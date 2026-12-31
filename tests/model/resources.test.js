@@ -360,8 +360,13 @@ test("a click on the row body copies the string you would actually paste", () =>
 
 test("every removal command is built from a validated identifier", () => {
   eq(Model.removeCommand("containers", "ed42e44629ec"), ["podman", "rm", "ed42e44629ec"])
-  eq(Model.removeCommand("images", "708e7c2a26ec"), ["podman", "rmi", "708e7c2a26ec"])
-  eq(Model.removeCommand("volumes", "shop_pgdata"), ["podman", "volume", "rm", "shop_pgdata"])
+  eq(Model.removeCommand("images", "708e7c2a26ec"), ["podman", "rmi", "--no-prune", "708e7c2a26ec"])
+  // Podman takes a unique part of a volume's name: `volume rm data` deletes
+  // data-prod once data is gone. `volume exists` wants the whole name (#47).
+  const volume = Model.removeCommand("volumes", "data")
+  eq(volume.slice(0, 2), ["sh", "-c"])
+  eq(volume.slice(3), ["sh", "data"])
+  ok(/podman volume exists "\$1" \|\| .*exit 1.*podman volume rm "\$1"$/.test(volume[2]), volume[2])
   eq(Model.removeCommand("networks", "f638321f8a24"), ["podman", "network", "rm", "f638321f8a24"])
 })
 
@@ -375,30 +380,22 @@ test("a removal command is refused outright rather than escaped", () => {
   eq(Model.removeCommand("buildcache", "anything"), null)
 })
 
-test("no removal or prune ever carries -f for a container, only for the prompt", () => {
-  ok(Model.removeCommand("containers", "abc").indexOf("-f") === -1,
-    "a stale row must not be able to kill something that came back to life")
-  ok(Model.removeCommand("images", "abc").indexOf("-f") === -1)
-  for (const key of ["containers", "images", "volumes", "networks"]) {
-    const spec = Model.pruneSpec(key)
-    eq(spec.args[0], "podman")
-    ok(spec.args.indexOf("-f") !== -1, key + " does not stop to ask the terminal")
-    ok(spec.message.length > 0, key + " says what it is about to do")
+test("no removal or prune ever carries -f", () => {
+  const force = /^(-f|--force|-a|--all)$/
+  for (const [kind, id] of [["containers", "abc"], ["images", "abc"], ["volumes", "abc"], ["networks", "abc"]]) {
+    ok(!Model.removeCommand(kind, id).some(a => force.test(a)), kind)
   }
-  eq(Model.pruneSpec("nonsense"), null)
+  ok(!Model.pruneSpec("containers", [make("ab1", "", "exited")], {}).args.some(a => force.test(a)))
+  eq(Model.pruneSpec("nonsense", [], {}), null)
+  for (const key of ["containers", "images", "volumes", "networks"]) ok(Model.pruneLabel(key).length > 0)
+  eq(Model.pruneLabel("nonsense"), "")
 })
 
-test("prune is live only when there is genuinely something to reclaim", () => {
-  const usage = Model.indexUsage([{ Type: "Images", Size: "1GB", Reclaimable: "0B (0%)" }])
-  eq(Model.canPrune("images", usage, [{ inUse: true }]), false)
-  eq(Model.canPrune("images", usage, [{ inUse: false }]), true, "even before df catches up")
-
-  const dirty = Model.indexUsage([{ Type: "Images", Size: "1GB", Reclaimable: "500MB (50%)" }])
-  eq(Model.canPrune("images", dirty, []), true)
-
-  eq(Model.canPrune("networks", {}, [{ inUse: true }]), false)
-  eq(Model.canPrune("networks", {}, [{ inUse: false }]), true)
-  eq(Model.canPrune("volumes", {}, []), false)
+test("prune is live only when it can name something", () => {
+  const images = Model.normalizeImages([imageRow()])
+  eq(Model.canPrune("images", images), true)
+  eq(Model.canPrune("images", Model.normalizeImages([imageRow({ Containers: "1" })])), false)
+  eq(Model.canPrune("volumes", []), false)
 })
 
 test("the confirmation says what is about to happen, and warns when it will not", () => {
@@ -570,34 +567,21 @@ test("every row field is declared either a boolean or a string, never neither", 
   }
 })
 
-test("every prune is a command Podman 5 accepts, and none reaches past unused", () => {
-  // Podman's `volume prune` has no -a: it already takes named volumes (#10).
-  eq(Model.pruneSpec("containers").args, ["podman", "container", "prune", "-f"])
-  eq(Model.pruneSpec("images").args, ["podman", "image", "prune", "-a", "-f"])
-  eq(Model.pruneSpec("volumes").args, ["podman", "volume", "prune", "-f"])
-  eq(Model.pruneSpec("networks").args, ["podman", "network", "prune", "-f"])
-})
-
 // canPrune read item.inUse, which containers never carry, so !undefined lit
 // the button on a tab with nothing to take (#20). The bug survived because
 // no test ever passed "containers".
 test("prune is dark on a containers tab with nothing stopped", () => {
   const running = [make("web", "", "running"), make("db", "", "running")]
-  eq(Model.canPrune("containers", {}, running), false)
+  eq(Model.canPrune("containers", running), false)
 
-  // df counts a paused container as reclaimable; container prune does not
-  // take it (#14), so the list is the only authority here.
-  const dirty = Model.indexUsage([
-    { Type: "Containers", Size: "1GB", Reclaimable: "500MB (50%)" }
-  ])
-  eq(Model.canPrune("containers", dirty, running), false)
-  eq(Model.canPrune("containers", dirty, [make("held", "", "paused")]), false)
+  // Podman will not remove a paused one (#14).
+  eq(Model.canPrune("containers", [make("held", "", "paused")]), false)
 
-  eq(Model.canPrune("containers", {}, [make("old", "", "exited")]), true)
+  eq(Model.canPrune("containers", [make("old", "", "exited")]), true)
 })
 
 test("canPrune and the question that names what goes never disagree", () => {
   const mixed = [make("web", "", "running"), make("old", "", "exited")]
-  eq(Model.canPrune("containers", {}, mixed),
+  eq(Model.canPrune("containers", mixed),
      Model.pruneTargets("containers", mixed).length > 0)
 })

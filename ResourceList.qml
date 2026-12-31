@@ -262,7 +262,7 @@ Item {
             loops: Animation.Infinite
             NumberAnimation { to: 0.25; duration: 600; easing.type: Easing.InOutQuad }
             NumberAnimation { to: 1.0; duration: 600; easing.type: Easing.InOutQuad }
-            onRunningChanged: if (!running) rowSurface.opacity = 1
+            onRunningChanged: if (!running) stateDot.opacity = 1
           }
         }
 
@@ -349,7 +349,8 @@ Item {
             delegate: PanelActionButton {
               required property var modelData
 
-              enabled: !rowSurface.rowBusy && !root.busy
+              // Logs, shell and copy do not wait for the action process (#47).
+              enabled: (!rowSurface.rowBusy && !root.busy) || ["logs", "shell", "copy"].indexOf(modelData.verb) !== -1
               iconText: modelData.glyph
               tooltipText: modelData.tooltip
               foreground: root.foreground

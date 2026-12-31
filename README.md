@@ -31,11 +31,12 @@ crash-looping, or that exited badly. A container you stopped stays dim.
 
 **Images · Volumes · Networks** — each tab splits into **Unused** and **In use**, biggest
 first, so what is costing you disk is the first thing you see. Podman itself decides what
-counts as unused, so the list agrees with what `prune` would actually take.
+counts as unused.
 
 **Reclaiming space** — the footer says what the current tab holds and how much of it is
 reclaimable, straight from `podman system df`. One button — or the `p` key — prunes it, and
-always asks first, naming exactly what is about to go.
+always asks first, naming exactly what is about to go, and takes nothing else. On Volumes that is the
+anonymous ones only: a named volume is removed one at a time.
 
 **Getting out of your way when it goes wrong** — Podman refuses plenty of reasonable-looking
 requests ("volume is being used", "image is in use"). It shows you Podman's reason
@@ -73,7 +74,7 @@ inside either for this same list.
 | Key | Does |
 | --- | --- |
 | `x` | Remove whatever the cursor is on (on an image row, that tag) |
-| `p` | Prune everything unused on this tab |
+| `p` | Prune this tab: stopped containers, unused images and networks, unused anonymous volumes |
 
 Both always ask first.
 

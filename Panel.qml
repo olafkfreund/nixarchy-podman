@@ -85,7 +85,7 @@ Panel {
     function toggle(): void { root.toggle() }
     function refresh(): void { PodmanState.refreshAll() }
     function stopAll(): void { PodmanState.stopEverything() }
-    function tab(name: string): void { view.setTab(name) }
+    function tab(name: string): void { view.setTab(name.toLowerCase()) }
   }
 
   // ------------------------------------------------------------------- bar

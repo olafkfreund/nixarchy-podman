@@ -98,8 +98,8 @@ done, and does not need the widget to be in the bar at all.
 ## How it works
 
 - **Podman decides, not the plugin.** What counts as unused, how much a volume takes and
-  what a prune would remove all come from Podman's own answers. So the Unused list is
-  exactly what `prune` would take.
+  which volumes are anonymous all come from Podman's own answers. A prune then removes
+  exactly what its question named.
 - **Nothing irreversible happens by accident.** <kbd>x</kbd> and <kbd>p</kbd> always ask
   first, say what is about to go, and have **Cancel** selected.
 - **When Podman says no, you see why.** Podman refuses plenty of reasonable-looking

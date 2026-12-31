@@ -98,7 +98,7 @@ var SHORTCUTS = [
   { group: "Containers", keys: "n", text: "Copy its name" },
 
   { group: "Clean up", keys: "x", text: "Remove whatever the cursor is on" },
-  { group: "Clean up", keys: "p", text: "Prune everything unused on this tab" },
+  { group: "Clean up", keys: "p", text: "Prune this tab, after asking" },
 
   { group: "Panel", keys: "c", text: "Copy the id, or a volume's mount path" },
   { group: "Panel", keys: "enter", text: "Copy, on the image, volume and network tabs" },
@@ -307,8 +307,10 @@ function parseTagged(raw) {
   return { records: records, unused: unused }
 }
 
+// Maps keyed by names from outside have no prototype: a project or volume may
+// be called "constructor" (#47).
 function keySet(names) {
-  var out = {}
+  var out = Object.create(null)
   var list = names || []
   for (var i = 0; i < list.length; i++) out[list[i]] = true
   return out
@@ -319,7 +321,7 @@ function keySet(names) {
 // everywhere). Both become one plain map here, so no reader has to care (#10).
 // Not Array.isArray: a list read through QML would be a sequence wrapper.
 function labelMap(labels) {
-  var map = {}
+  var map = Object.create(null)
   if (labels && typeof labels === "object" && labels.length === undefined) {
     for (var key in labels) map[key] = String(labels[key] === null || labels[key] === undefined ? "" : labels[key])
     return map
@@ -379,7 +381,7 @@ function isAlerting(container) {
 }
 
 function hostPorts(ports) {
-  var seen = {}
+  var seen = Object.create(null)
   var out = []
   var parts = String(ports || "").split(",")
   for (var i = 0; i < parts.length; i++) {
@@ -426,9 +428,14 @@ function normalizeContainer(raw) {
     health: healthOf(raw),
     exitCode: exitCode(status),
     project: sanitize(composeProject(raw && raw.Labels), 32),
+    // In full and never drawn: it groups the containers one button stops, and
+    // two long names can shorten to the same title (#47).
+    group: composeProject(raw && raw.Labels),
     service: sanitize(labelValue(raw && raw.Labels, "com.docker.compose.service"), 32),
     ports: hostPorts(raw && raw.Ports).slice(0, 6),
-    up: isUp(state)
+    up: isUp(state),
+    paused: state === "paused",
+    inPod: trim(raw && raw.Pod) !== ""
   }
   container.failing = isFailing(container)
   container.alerting = isAlerting(container)
@@ -450,17 +457,20 @@ function normalizeContainers(rawList) {
 function normalizeImage(raw) {
   var repository = trim(raw && raw.Repository)
   var tag = trim(raw && raw.Tag)
-  var untagged = repository === "" || repository === "<none>"
+  var unnamed = repository === "" || repository === "<none>"
+  // A repository alone is not a reference to this image: Podman reads it as
+  // `:latest`, which is another one (#47).
+  var untagged = unnamed || tag === "" || tag === "<none>"
   var id = shortId(raw && raw.ID)
-  var reference = untagged ? "" : repository + (tag && tag !== "<none>" ? ":" + tag : "")
+  var reference = untagged ? "" : repository + ":" + tag
   var containers = parseInt(trim(raw && raw.Containers), 10)
   if (!isFinite(containers)) containers = -1
 
   var image = {
     kind: "images",
     id: id,
-    // An untagged image has no name worth printing, so the id becomes one.
-    name: sanitize(untagged ? id : reference, 96),
+    // An image with no name at all goes by its id.
+    name: sanitize(unnamed ? id : (reference || repository), 96),
     reference: sanitize(reference, 96),
     repository: sanitize(repository, 64),
     tag: sanitize(tag, 40),
@@ -479,14 +489,25 @@ function normalizeImage(raw) {
   return image
 }
 
+// An untagged row stands for its id, so there is one per id, and none when a
+// tagged row has the same id: removing by id would take the tag too (#47).
 function normalizeImages(rawList) {
-  var out = []
+  var images = []
+  var tagged = Object.create(null)
   var list = rawList || []
   for (var i = 0; i < list.length; i++) {
     var image = normalizeImage(list[i])
-    if (isContainerId(image.id)) out.push(image)
+    if (!isContainerId(image.id)) continue
+    images.push(image)
+    if (!image.dangling) tagged[image.id] = true
   }
-  return out
+  var seen = Object.create(null)
+  return images.filter(function(image) {
+    if (!image.dangling) return true
+    if (tagged[image.id] || seen[image.id]) return false
+    seen[image.id] = true
+    return true
+  })
 }
 
 // ---------------------------------------------------------------- volumes
@@ -504,6 +525,8 @@ function normalizeVolume(raw, unused) {
     id: name,
     name: sanitize(anonymous ? shortId(name) : name, 96),
     anonymous: anonymous,
+    // Podman's own word, never the guess above, decides what a prune deletes.
+    prunable: (raw && raw.Anonymous) === true,
     driver: sanitize(raw && raw.Driver, 24),
     mountpoint: trim(raw && raw.Mountpoint),
     project: sanitize(composeProject(labels), 32),
@@ -532,7 +555,7 @@ function normalizeVolumes(rawList, unusedNames) {
 // parseVolumeSizeTable above for how its answer reaches this shape). Keep it
 // out of the listing call and fold its answer in when it arrives.
 function mergeVolumeUsage(volumes, usageRows) {
-  var sizes = {}
+  var sizes = Object.create(null)
   var rows = usageRows || []
   for (var i = 0; i < rows.length; i++) {
     var name = trim(rows[i] && rows[i].Name)
@@ -615,7 +638,7 @@ function memUsed(usage) {
 }
 
 function indexStats(rawList) {
-  var out = {}
+  var out = Object.create(null)
   var list = rawList || []
   for (var i = 0; i < list.length; i++) {
     var row = list[i]
@@ -642,7 +665,7 @@ var USAGE_TYPE = {
 }
 
 function indexUsage(rawList) {
-  var out = {}
+  var out = Object.create(null)
   var list = rawList || []
   for (var i = 0; i < list.length; i++) {
     var row = list[i]
@@ -746,11 +769,11 @@ function compareBySize(a, b) {
 
 function sectionsFor(containers) {
   var list = (containers || []).slice()
-  var byProject = {}
+  var byProject = Object.create(null)
   var order = []
 
   for (var i = 0; i < list.length; i++) {
-    var key = list[i].project || UNGROUPED
+    var key = list[i].group || UNGROUPED
     if (!byProject[key]) {
       byProject[key] = []
       order.push(key)
@@ -771,7 +794,7 @@ function sectionsFor(containers) {
     var stopped = []
     for (var k = 0; k < members.length; k++) {
       if (members[k].up) running.push(members[k].id)
-      else stopped.push(members[k].id)
+      else if (!members[k].paused) stopped.push(members[k].id)
     }
     sections.push({
       key: order[j],
@@ -783,7 +806,7 @@ function sectionsFor(containers) {
       runningCount: running.length,
       total: members.length,
       tally: running.length + "/" + members.length,
-      toggle: running.length > 0 ? "stop" : (members.length > 0 ? "start" : "")
+      toggle: running.length > 0 ? "stop" : (stopped.length > 0 ? "start" : "")
     })
   }
 
@@ -835,6 +858,7 @@ function sectionAction(section) {
   if (!section || section.total === 0) return null
   if (section.runningCount === undefined) return null
   if (section.runningCount > 0) return { verb: "stop", ids: section.runningIds }
+  if (section.stoppedIds.length === 0) return null
   return { verb: "start", ids: section.stoppedIds }
 }
 
@@ -843,11 +867,11 @@ function sectionAction(section) {
 // One row shape for every tab, so a single delegate renders all four and a
 // ListModel never has to be told about a new field halfway through.
 var ROW_FIELDS = ["kind", "name", "subtitle", "status", "meta", "up", "failing",
-  "restarting", "unhealthy", "muted", "removable", "sectionKey", "sectionTitle",
+  "paused", "restarting", "unhealthy", "muted", "removable", "sectionKey", "sectionTitle",
   "sectionTally", "sectionToggle", "firstSection"]
 
-// The seven fields a row carries as booleans. Everything else is a string.
-var ROW_BOOLEANS = ["up", "failing", "restarting", "unhealthy", "muted", "removable",
+// The fields a row carries as booleans. Everything else is a string.
+var ROW_BOOLEANS = ["up", "failing", "paused", "restarting", "unhealthy", "muted", "removable",
   "firstSection"]
 
 // A ListModel takes its role types from whatever object it is first handed and
@@ -878,6 +902,7 @@ function blankRow(key, id, kind) {
     meta: "",
     up: false,
     failing: false,
+    paused: false,
     restarting: false,
     unhealthy: false,
     muted: false,
@@ -897,12 +922,14 @@ function containerRow(container) {
   row.status = statusText(container)
   row.up = container.up
   row.failing = container.failing
+  row.paused = container.paused
   row.restarting = container.state === "restarting"
   // A stopped container's last health check is history, not a warning.
   row.unhealthy = container.up && container.health === "unhealthy"
   // Only a container that is already down. A row can be a few seconds stale,
   // and a stale row must never be the thing that deletes a live container.
-  row.removable = !container.up
+  // Podman refuses to remove a paused one.
+  row.removable = !container.up && !container.paused
   return row
 }
 
@@ -910,7 +937,8 @@ function imageRow(image) {
   var row = blankRow(image.rowId, image.rowId, "images")
   row.name = image.name
   row.subtitle = sanitize(join([
-    image.dangling ? "untagged" : image.id,
+    image.dangling ? "untagged" : "",
+    image.name === image.id ? "" : image.id,
     image.created,
     image.containers > 0 ? plural(image.containers, "container") : ""
   ]), 96)
@@ -1009,6 +1037,8 @@ function actionsFor(row) {
       actions.push(action("shell", Glyph.shell, "Open a shell in the container  (s)", false))
       actions.push(action("restart", Glyph.restart, "Restart  (r)", false))
       actions.push(action("stop", Glyph.stop, "Stop  (enter)", true))
+    } else if (row.paused) {
+      actions.push(action("unpause", Glyph.play, "Unpause  (enter)", false))
     } else {
       if (row.removable) actions.push(action("remove", Glyph.remove, "Remove this container  (x)", true))
       actions.push(action("start", Glyph.play, "Start  (enter)", false))
@@ -1021,6 +1051,12 @@ function actionsFor(row) {
     out.push(action("remove", Glyph.remove, "Remove this " + tabNoun(row.kind) + "  (x)", true))
   }
   return out
+}
+
+// What Enter does to a container.
+function primaryVerb(container) {
+  if (container.paused) return "unpause"
+  return container.up ? "stop" : "start"
 }
 
 // Whether a row offers a verb at all — a running container has no remove
@@ -1050,100 +1086,92 @@ function copyValue(kind, item) {
 
 // ---------------------------------------------------------------- commands
 
+// Said when an action cannot start because another has not finished (#47).
+var BUSY_TEXT = "Another action is still running. Try again when it has finished."
+
+// Podman takes a unique part of a volume's name, so `volume rm data` deletes
+// data-prod once data is gone. `volume exists` wants the whole name (#47).
+var REMOVE_VOLUME = "podman volume exists \"$1\" || { echo \"no volume named $1\" >&2; exit 1; }; " +
+  "exec podman volume rm \"$1\""
+
 function removeCommand(kind, id) {
   if (kind === "containers") return isContainerId(id) ? ["podman", "rm", id] : null
   // By reference for a tagged row: Podman refuses `rmi <id>` on an image with
-  // more than one tag, and a row stands for one tag (issue #6).
-  if (kind === "images") return isContainerId(id) || isImageReference(id) ? ["podman", "rmi", id] : null
-  if (kind === "volumes") return isVolumeName(id) ? ["podman", "volume", "rm", id] : null
+  // more than one tag, and a row stands for one tag (issue #6). --no-prune:
+  // otherwise untagged parents nobody named go too (#47).
+  if (kind === "images") return isContainerId(id) || isImageReference(id) ? ["podman", "rmi", "--no-prune", id] : null
+  if (kind === "volumes") return isVolumeName(id) ? ["sh", "-c", REMOVE_VOLUME, "sh", id] : null
   if (kind === "networks") return isContainerId(id) ? ["podman", "network", "rm", id] : null
   return null
 }
 
-// Only what nothing uses: no --all on containers or volumes, and never a forced
-// rm/rmi. The -f here only skips Podman's own prompt; the panel has asked.
+// A prune removes the targets its question counted, by name, and never with -f:
+// `podman ... prune` takes whatever is unused by the time you answer, and what
+// it takes differs between Podman 5 and 6 (#47).
 var PRUNE = {
-  containers: {
-    label: "Remove stopped",
-    args: ["podman", "container", "prune", "-f"],
-    message: "Remove every stopped container?"
-  },
-  images: {
-    label: "Prune unused",
-    args: ["podman", "image", "prune", "-a", "-f"],
-    message: "Remove every image that no container is using?"
-  },
-  volumes: {
-    label: "Prune unused",
-    args: ["podman", "volume", "prune", "-f"],
-    message: "Remove every volume that no container is using? Whatever is stored in them goes with them."
-  },
-  networks: {
-    label: "Prune unused",
-    args: ["podman", "network", "prune", "-f"],
-    message: "Remove every network that no container is using?"
+  containers: { label: "Remove stopped", noun: "stopped container", args: ["podman", "rm", "--ignore"] },
+  images: { label: "Prune unused", noun: "unused image", args: ["podman", "rmi", "--no-prune"] },
+  volumes: { label: "Prune anonymous", noun: "unused anonymous volume", args: ["podman", "volume", "rm"] },
+  networks: { label: "Prune unused", noun: "unused network", args: ["podman", "network", "rm"] }
+}
+
+function pruneLabel(tabKey) {
+  return PRUNE[tabKey] ? PRUNE[tabKey].label : ""
+}
+
+// {args, message, label}, or null when there is nothing to take.
+// opts: {showStopped, filter}.
+function pruneSpec(tabKey, list, opts) {
+  var targets = pruneTargets(tabKey, list)
+  if (targets.length === 0) return null
+  return {
+    args: PRUNE[tabKey].args.concat(targets.map(itemKey)),
+    message: pruneMessage(tabKey, list, opts),
+    label: PRUNE[tabKey].label
   }
 }
 
-function pruneSpec(tabKey) {
-  return PRUNE[tabKey] || null
-}
-
-// What `container prune` removes. Not "not up": a paused container is not
-// running, and Podman's prune leaves it alone (#14).
+// Not "not up": a paused container is not running, and Podman will not remove
+// it (#14).
 var PRUNABLE_STATES = ["exited", "created", "stopped", "configured"]
 
-var PRUNE_NOUN = {
-  containers: "stopped container",
-  images: "unused image",
-  volumes: "unused volume",
-  networks: "unused network"
-}
-
-// What a prune on this tab takes, read from the tab's own unfiltered list, so
-// the question can never disagree with the rows above it.
+// What a prune on this tab takes, read from the tab's own unfiltered list. A
+// container in a pod belongs to the pod, and a volume counts only when Podman
+// itself says it is anonymous: a named one may hold somebody's database (#47).
 function pruneTargets(tabKey, list) {
+  if (!PRUNE[tabKey]) return []
   var items = list || []
   var out = []
   for (var i = 0; i < items.length; i++) {
     var item = items[i]
     var taken = tabKey === "containers"
-      ? PRUNABLE_STATES.indexOf(item.state) !== -1
-      : item.inUse === false
-    if (taken) out.push(item)
+      ? PRUNABLE_STATES.indexOf(item.state) !== -1 && !item.inPod
+      : item.inUse === false && (tabKey !== "volumes" || item.prunable)
+    if (taken && removeCommand(tabKey, itemKey(item))) out.push(item)
   }
   return out
 }
 
 // The prune question names what goes: in #10 one keypress and one confirm
 // removed five real containers behind a question that named none (#14).
-// opts: {showStopped, filter}.
 function pruneMessage(tabKey, list, opts) {
   var o = opts || {}
-  var spec = pruneSpec(tabKey)
-  var noun = PRUNE_NOUN[tabKey]
-  if (!spec || !noun) return ""
-  var filterNote = o.filter ? " The filter does not limit a prune." : ""
-
-  // Hidden stopped containers are not in the list, and no count stands in
-  // for them: podman system df's total minus active also counts paused
-  // containers, which the prune keeps, so it overstated (#14, seen on razer).
-  if (tabKey === "containers" && o.showStopped === false) {
-    return "Remove every " + noun + "? They are hidden because Show stopped containers is off." + filterNote
-  }
-
   var targets = pruneTargets(tabKey, list)
-  if (targets.length === 0) return spec.message + filterNote
+  if (targets.length === 0) return ""
 
   var names = []
   for (var i = 0; i < targets.length && i < 3; i++) names.push(targets[i].name || targets[i].id)
   var rest = targets.length - names.length
   var named = rest > 0 ? names.join(", ") + " and " + rest + " more" : names.join(", ")
-  var warning = ""
-  if (tabKey === "volumes") warning = targets.length === 1
+  var note = ""
+  if (tabKey === "volumes") note = targets.length === 1
     ? " Whatever is stored in it goes with it."
     : " Whatever is stored in them goes with them."
-  return "Remove " + plural(targets.length, noun) + ": " + named + "?" + warning + filterNote
+  if (tabKey === "containers" && o.showStopped === false) {
+    note = (targets.length === 1 ? " It is" : " They are") + " hidden because Show stopped containers is off."
+  }
+  if (o.filter) note += " The filter does not limit a prune."
+  return "Remove " + plural(targets.length, PRUNE[tabKey].noun) + ": " + named + "?" + note
 }
 
 // Every running container at once, named like a prune (#14): the question
@@ -1174,17 +1202,17 @@ function stopAllSpec(containers) {
   }
 }
 
-// One definition of "prunable", shared with the question that names what
-// goes: pruneTargets. df is a fast path for the disk-backed tabs only -- on
-// containers it counts paused ones as reclaimable where prune leaves them
-// alone (#14), so that tab trusts the list and nothing else. Never live on a
-// tab that is already clean.
-function canPrune(tabKey, usage, items) {
-  if (tabKey !== "containers") {
-    var entry = usageFor(usage, tabKey)
-    if (entry && entry.reclaimableBytes > 0) return true
-  }
-  return pruneTargets(tabKey, items || []).length > 0
+// One definition of "prunable", shared with the question: pruneTargets. Not
+// `system df`, which counts things a prune leaves alone (#14, #47).
+function canPrune(tabKey, items) {
+  return pruneTargets(tabKey, items).length > 0
+}
+
+// What the Containers tab, the counts and the bar see. The list itself always
+// holds every container, so a prune can name the hidden ones (#47).
+function shownContainers(containers, showStopped) {
+  var list = containers || []
+  return showStopped ? list : list.filter(function(c) { return c.up })
 }
 
 function removeMessage(kind, item) {
@@ -1242,13 +1270,13 @@ function itemKey(item) {
 // order, gone ones drop out. heldKeys null means no hold.
 function holdOrder(sections, heldKeys) {
   if (!heldKeys) return sections
-  var rank = {}
+  var rank = Object.create(null)
   for (var i = 0; i < heldKeys.length; i++) rank[heldKeys[i]] = i
   var out = []
   for (var s = 0; s < (sections || []).length; s++) {
     var section = sections[s]
     var items = (section.items || section.containers || []).slice()
-    var natural = {}
+    var natural = Object.create(null)
     for (var n = 0; n < items.length; n++) natural[itemKey(items[n])] = n
     items.sort(function(a, b) {
       var ra = rank[itemKey(a)], rb = rank[itemKey(b)]
@@ -1287,7 +1315,7 @@ function reconcilePlan(currentKeys, nextRows) {
   var next = nextRows || []
   var ops = []
 
-  var wanted = {}
+  var wanted = Object.create(null)
   for (var i = 0; i < next.length; i++) wanted[next[i].key] = true
 
   for (var r = keys.length - 1; r >= 0; r--) {

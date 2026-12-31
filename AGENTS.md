@@ -39,7 +39,7 @@ is [`docs/usage.md`](docs/usage.md).
 
 ```bash
 node tests/run.js                              # Model tests
-nix flake check                                # tests, manifest (no keepLoaded), entry points, no symlinks in the repo, no pacman/yay in code, no hex colours, the pipefail invariants
+nix flake check                                # tests, manifest (no keepLoaded), entry points, no symlinks in the repo, no pacman/yay in code, no hex colours, no binding to a missing property, the pipefail invariants
 nix flake check --all-systems --no-build       # aarch64 evaluates
 nix build                                      # the plugin folder, exactly as nixarchy links it
 omarchy plugin validate "$(readlink -f result)"
@@ -135,6 +135,11 @@ Each rule records a real failure or a hard constraint:
 - **`PodmanState` polls per surface.** Each surface `acquire`s on showing and
   `release`s on hiding; the fast poll runs only while a view is open, and the bar's slow
   poll for the glyph while the bar is loaded.
+- **A prune removes the targets its question counted, never `podman … prune`.** That
+  takes whatever is unused by the time you answer, and what it takes differs between
+  Podman 5 and 6. Volumes only when Podman's own `.Anonymous` says so (#47).
+- **`podman volume rm` accepts part of a name.** `volume rm data` deletes `data-prod`
+  once `data` is gone, so a single removal checks `volume exists` first (#47).
 - **Logic goes in `Model.js`, with a Node test.** Keep QML to drawing and wiring.
 - **A user-visible change updates `docs/usage.md` (and the README tables) in the same
   PR, and retakes the captures in `docs/img/` it makes wrong.** `docs/img/` must stay

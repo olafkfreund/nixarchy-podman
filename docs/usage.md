@@ -105,9 +105,9 @@ The popup has four tabs:
   A red row is a container that failed, or a running one whose health check fails. A
   container you stopped stays dim, even though Podman reports its exit as 137 or 143.
 - **Images, Volumes, Networks**, each split into **Unused** and **In use**, biggest
-  first. Podman itself decides what counts as unused, so the list matches what a prune
-  would take. An image with several tags gets one row per tag, just as `podman images`
-  lists it.
+  first. Podman itself decides what counts as unused. An image with several tags gets
+  one row per tag, just as `podman images` lists it; an image with no tag is one row,
+  marked untagged.
 
 The footer says what the tab holds and how much of it is reclaimable, on Containers,
 Images and Volumes alike. On Networks it gives the count and how many are unused;
@@ -157,7 +157,7 @@ Both surfaces use the same keys. Press `?` inside either to see them all.
 | See every shortcut | `?`. Press it again, or `esc`, to close the sheet |
 | Dismiss Podman's message | `esc` while it is showing, or its × |
 | Move the cursor | `j` / `k`, or `↑` / `↓` |
-| Start or stop a container | Put the cursor on it, press `enter` or `space` |
+| Start or stop a container | Put the cursor on it, press `enter` or `space`. On a paused container this unpauses it |
 | Restart a container | `r` |
 | Follow its logs | `o` opens them in a terminal |
 | Get a shell inside it | `s` (running containers only) |
@@ -165,10 +165,26 @@ Both surfaces use the same keys. Press `?` inside either to see them all.
 | Copy an id, or a volume's mount path | `c`; on Images, Volumes and Networks, `enter` does the same |
 | Remove one thing | `x`. It asks first, and **Cancel** is the default. On an image, `x` removes the tag under the cursor; the image goes when its last tag does |
 | Stop everything at once | The stop button in the header, shown while anything is running. It asks first, naming up to three of the containers it will stop and counting the rest. Like a prune, it ignores the filter |
-| Reclaim space on this tab | `p`, or the footer button. It asks first, counting and naming what will go. A prune ignores the filter, and the question says so when one is set |
+| Reclaim space on this tab | `p`, or the footer button. It asks first, counting and naming what will go, and removes only that. See [What a prune takes](#what-a-prune-takes) |
 | Filter the list | `/`, then type. `↓` returns to the list; if nothing matches, it stays in the filter. The first `esc` clears the text, the second leaves the filter |
 | Refresh now | `u` |
 | Open podman-tui | `d` |
+
+### What a prune takes
+
+| Tab | It takes | It leaves |
+| --- | --- | --- |
+| Containers | Stopped ones, also when they are hidden | Running and paused ones, and any that belong to a pod |
+| Images | Those no container uses | Untagged parents that are left over; they get a row of their own if Podman lists them |
+| Volumes | Unused **anonymous** ones | Named ones, used or not. Remove those one at a time with `x` |
+| Networks | Those no container uses | Podman's own `podman` network |
+
+A prune ignores the filter, and the question says so when one is set. Something that
+becomes unused while the question is open is left for next time, and something that is
+back in use is refused by Podman.
+
+Only one action runs at a time. Ask for a second before the first has finished and the
+panel says so; logs, shell and copy always work.
 
 When Podman refuses something (a volume still in use, an image still referenced), its own
 reason appears under the list until you dismiss it.
