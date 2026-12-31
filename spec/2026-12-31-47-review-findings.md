@@ -51,7 +51,8 @@ nothing to start has no toggle.
 **Busy (O7).** `ask()`, the accept, and the direct verbs go through one check in
 `PodmanView`, which puts "Another action is still running" on the error line. The
 line clears when the action ends. Logs, shell and copy do not need the action process
-and stop being blocked.
+and stop being blocked, for keys and row buttons alike. The `stopAll` IPC verb has no
+surface to talk to: when refused it leaves the same message for the next view.
 
 **Keyboard (O8).** Opening a question or the help focuses the key catcher.
 
@@ -75,7 +76,11 @@ type`. Tried on 1.1.0: it reports exactly the broken `root.tabCounts`.
 ## Risks
 
 - A volume or tag deleted and recreated under the same name while the question is
-  open would be taken. Podman offers no id for either.
+  open would be taken. Podman offers no id for either. The owner accepted this limit
+  with the roadmap (2026-12-31); O3 is read with it.
+- `podman volume rm` also accepts a unique partial name. Anonymous names are full
+  length, so a prune is not affected; removing one named volume that has just
+  disappeared might be. Tested in the VM; guarded if it is real.
 - Podman stops at nothing on partial failure and exits non-zero: the first error is
   shown and the refresh shows what is left.
 - `qmllint` adds Qt's declarative package to the check's closure.

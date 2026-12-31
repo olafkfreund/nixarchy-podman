@@ -63,7 +63,7 @@ order.
      shortened in `sectionsFor`. Check `volumeRow` and `networkRow` stay shortened.
    - `sectionsFor`/`sectionAction`: paused out of `stoppedIds`; toggle empty when
      nothing can start.
-   - `ROW_FIELDS`/`ROW_BOOLEANS` gain `paused`; `actionsFor` offers logs and unpause.
+   - `blankRow`, `containerRow`, `ROW_FIELDS` and `ROW_BOOLEANS` gain `paused`; `actionsFor` offers logs and unpause.
    - `normalizeImage(s)`: untagged on empty or `<none>` tag; one row per untagged id,
      none when the id also has a tag.
    → verify: tests fail before, pass after (`node tests/run.js`)
@@ -73,21 +73,26 @@ order.
    - `pruneTargets`, `pruneSpec(tab, list, opts)`, `pruneLabel(tab)`, `canPrune(tab,
      list)` as in the spec table; `pruneMessage` folds into `pruneSpec`; update the
      existing prune tests that pin `prune -f`.
-   - `removeCommand` for images adds `--no-prune`.
+   - `removeCommand` for images adds `--no-prune` (tests: `image-rows`, `resources`).
    - `ps` format gains `.Pod`, `volume ls` gains `.Anonymous`; `ps --all` always;
-     `allContainers` beside `containers`, split by `Model.shownContainers`.
+     `allContainers` beside `containers`, split by `Model.shownContainers`; both
+     cleared when the listing fails.
    → verify: Node tests, including a 64-hex named volume, a pod member, only stopped
      containers with the setting off
    Deps: 1
    Traps: `head -c` count must equal the pipefail count in `PodmanState.qml`
 3. QML wiring.
    - `PodmanView.qml`: `root.podman.tabCounts`; prune through `pruneSpec` with
-     `allContainers`; one busy check; focus on question and help; unpause in
-     `dispatch` and `activateRow`; tell the state which tab is shown, and let go on
-     dismiss and destruction.
+     `allContainers`, and the button and its label from the same targets; one busy
+     check; focus on question and help; unpause in
+     `dispatch` and `activateRow`; one tab registration per shown view,
+     changed on a tab switch and let go once, on dismiss or destruction.
    - `PodmanState.qml`: tab counts per shown view replace `hintTab`; `toggleContainer`
-     unpauses. `Panel.qml`: lowercase the IPC tab. `ResourceList.qml`: `stateDot`.
-   → verify: `tests/qml-load.sh`, `nix build`, desktop checks
+     unpauses. `Panel.qml`: lowercase the IPC tab. `ResourceList.qml`: `stateDot`;
+     while busy only the buttons that need the action process are off.
+   → verify: `tests/qml-load.sh`, `nix build`; on the desktop: button and `p` with
+     only hidden stopped containers, a second action while one is held, two views
+     open and each closed in turn, repeated open and close
    Deps: 2
 4. `flake.nix`: `qmllint` check → verify: passes; with the old binding it fails
    Deps: 3
@@ -118,3 +123,10 @@ None yet.
 ## Evidence
 
 ## Review triage
+
+- codex-plan r1: 5 findings
+- codex-plan r1 F1 [blocker] a recreated volume or moved tag can be taken; partial volume names => rejected: the owner accepted the same-name limit with the roadmap; partial names are tested in step 2
+- codex-plan r1 F2 the hidden-stopped button would stay off => fixed (plan/2026-12-31-47-review-findings.md)
+- codex-plan r1 F3 row buttons and IPC while busy => fixed (plan/2026-12-31-47-review-findings.md)
+- codex-plan r1 F4 one tab registration per view => fixed (plan/2026-12-31-47-review-findings.md)
+- codex-plan r1 F5 row shape and argv tests => fixed (plan/2026-12-31-47-review-findings.md)
