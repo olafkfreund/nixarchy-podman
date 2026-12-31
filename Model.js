@@ -307,8 +307,10 @@ function parseTagged(raw) {
   return { records: records, unused: unused }
 }
 
+// Maps keyed by names from outside have no prototype: a project or volume may
+// be called "constructor" (#47).
 function keySet(names) {
-  var out = {}
+  var out = Object.create(null)
   var list = names || []
   for (var i = 0; i < list.length; i++) out[list[i]] = true
   return out
@@ -319,7 +321,7 @@ function keySet(names) {
 // everywhere). Both become one plain map here, so no reader has to care (#10).
 // Not Array.isArray: a list read through QML would be a sequence wrapper.
 function labelMap(labels) {
-  var map = {}
+  var map = Object.create(null)
   if (labels && typeof labels === "object" && labels.length === undefined) {
     for (var key in labels) map[key] = String(labels[key] === null || labels[key] === undefined ? "" : labels[key])
     return map
@@ -426,9 +428,13 @@ function normalizeContainer(raw) {
     health: healthOf(raw),
     exitCode: exitCode(status),
     project: sanitize(composeProject(raw && raw.Labels), 32),
+    // In full and never drawn: it groups the containers one button stops, and
+    // two long names can shorten to the same title (#47).
+    group: composeProject(raw && raw.Labels),
     service: sanitize(labelValue(raw && raw.Labels, "com.docker.compose.service"), 32),
     ports: hostPorts(raw && raw.Ports).slice(0, 6),
-    up: isUp(state)
+    up: isUp(state),
+    paused: state === "paused"
   }
   container.failing = isFailing(container)
   container.alerting = isAlerting(container)
@@ -450,17 +456,20 @@ function normalizeContainers(rawList) {
 function normalizeImage(raw) {
   var repository = trim(raw && raw.Repository)
   var tag = trim(raw && raw.Tag)
-  var untagged = repository === "" || repository === "<none>"
+  var unnamed = repository === "" || repository === "<none>"
+  // A repository alone is not a reference to this image: Podman reads it as
+  // `:latest`, which is another one (#47).
+  var untagged = unnamed || tag === "" || tag === "<none>"
   var id = shortId(raw && raw.ID)
-  var reference = untagged ? "" : repository + (tag && tag !== "<none>" ? ":" + tag : "")
+  var reference = untagged ? "" : repository + ":" + tag
   var containers = parseInt(trim(raw && raw.Containers), 10)
   if (!isFinite(containers)) containers = -1
 
   var image = {
     kind: "images",
     id: id,
-    // An untagged image has no name worth printing, so the id becomes one.
-    name: sanitize(untagged ? id : reference, 96),
+    // An image with no name at all goes by its id.
+    name: sanitize(unnamed ? id : (reference || repository), 96),
     reference: sanitize(reference, 96),
     repository: sanitize(repository, 64),
     tag: sanitize(tag, 40),
@@ -479,14 +488,25 @@ function normalizeImage(raw) {
   return image
 }
 
+// An untagged row stands for its id, so there is one per id, and none when a
+// tagged row has the same id: removing by id would take the tag too (#47).
 function normalizeImages(rawList) {
-  var out = []
+  var images = []
+  var tagged = Object.create(null)
   var list = rawList || []
   for (var i = 0; i < list.length; i++) {
     var image = normalizeImage(list[i])
-    if (isContainerId(image.id)) out.push(image)
+    if (!isContainerId(image.id)) continue
+    images.push(image)
+    if (!image.dangling) tagged[image.id] = true
   }
-  return out
+  var seen = Object.create(null)
+  return images.filter(function(image) {
+    if (!image.dangling) return true
+    if (tagged[image.id] || seen[image.id]) return false
+    seen[image.id] = true
+    return true
+  })
 }
 
 // ---------------------------------------------------------------- volumes
@@ -532,7 +552,7 @@ function normalizeVolumes(rawList, unusedNames) {
 // parseVolumeSizeTable above for how its answer reaches this shape). Keep it
 // out of the listing call and fold its answer in when it arrives.
 function mergeVolumeUsage(volumes, usageRows) {
-  var sizes = {}
+  var sizes = Object.create(null)
   var rows = usageRows || []
   for (var i = 0; i < rows.length; i++) {
     var name = trim(rows[i] && rows[i].Name)
@@ -746,11 +766,11 @@ function compareBySize(a, b) {
 
 function sectionsFor(containers) {
   var list = (containers || []).slice()
-  var byProject = {}
+  var byProject = Object.create(null)
   var order = []
 
   for (var i = 0; i < list.length; i++) {
-    var key = list[i].project || UNGROUPED
+    var key = list[i].group || UNGROUPED
     if (!byProject[key]) {
       byProject[key] = []
       order.push(key)
@@ -771,7 +791,7 @@ function sectionsFor(containers) {
     var stopped = []
     for (var k = 0; k < members.length; k++) {
       if (members[k].up) running.push(members[k].id)
-      else stopped.push(members[k].id)
+      else if (!members[k].paused) stopped.push(members[k].id)
     }
     sections.push({
       key: order[j],
@@ -783,7 +803,7 @@ function sectionsFor(containers) {
       runningCount: running.length,
       total: members.length,
       tally: running.length + "/" + members.length,
-      toggle: running.length > 0 ? "stop" : (members.length > 0 ? "start" : "")
+      toggle: running.length > 0 ? "stop" : (stopped.length > 0 ? "start" : "")
     })
   }
 
@@ -835,6 +855,7 @@ function sectionAction(section) {
   if (!section || section.total === 0) return null
   if (section.runningCount === undefined) return null
   if (section.runningCount > 0) return { verb: "stop", ids: section.runningIds }
+  if (section.stoppedIds.length === 0) return null
   return { verb: "start", ids: section.stoppedIds }
 }
 
@@ -843,11 +864,11 @@ function sectionAction(section) {
 // One row shape for every tab, so a single delegate renders all four and a
 // ListModel never has to be told about a new field halfway through.
 var ROW_FIELDS = ["kind", "name", "subtitle", "status", "meta", "up", "failing",
-  "restarting", "unhealthy", "muted", "removable", "sectionKey", "sectionTitle",
+  "paused", "restarting", "unhealthy", "muted", "removable", "sectionKey", "sectionTitle",
   "sectionTally", "sectionToggle", "firstSection"]
 
-// The seven fields a row carries as booleans. Everything else is a string.
-var ROW_BOOLEANS = ["up", "failing", "restarting", "unhealthy", "muted", "removable",
+// The fields a row carries as booleans. Everything else is a string.
+var ROW_BOOLEANS = ["up", "failing", "paused", "restarting", "unhealthy", "muted", "removable",
   "firstSection"]
 
 // A ListModel takes its role types from whatever object it is first handed and
@@ -878,6 +899,7 @@ function blankRow(key, id, kind) {
     meta: "",
     up: false,
     failing: false,
+    paused: false,
     restarting: false,
     unhealthy: false,
     muted: false,
@@ -897,12 +919,14 @@ function containerRow(container) {
   row.status = statusText(container)
   row.up = container.up
   row.failing = container.failing
+  row.paused = container.paused
   row.restarting = container.state === "restarting"
   // A stopped container's last health check is history, not a warning.
   row.unhealthy = container.up && container.health === "unhealthy"
   // Only a container that is already down. A row can be a few seconds stale,
   // and a stale row must never be the thing that deletes a live container.
-  row.removable = !container.up
+  // Podman refuses to remove a paused one.
+  row.removable = !container.up && !container.paused
   return row
 }
 
@@ -910,7 +934,8 @@ function imageRow(image) {
   var row = blankRow(image.rowId, image.rowId, "images")
   row.name = image.name
   row.subtitle = sanitize(join([
-    image.dangling ? "untagged" : image.id,
+    image.dangling ? "untagged" : "",
+    image.name === image.id ? "" : image.id,
     image.created,
     image.containers > 0 ? plural(image.containers, "container") : ""
   ]), 96)
@@ -1009,6 +1034,8 @@ function actionsFor(row) {
       actions.push(action("shell", Glyph.shell, "Open a shell in the container  (s)", false))
       actions.push(action("restart", Glyph.restart, "Restart  (r)", false))
       actions.push(action("stop", Glyph.stop, "Stop  (enter)", true))
+    } else if (row.paused) {
+      actions.push(action("unpause", Glyph.play, "Unpause  (enter)", false))
     } else {
       if (row.removable) actions.push(action("remove", Glyph.remove, "Remove this container  (x)", true))
       actions.push(action("start", Glyph.play, "Start  (enter)", false))
@@ -1021,6 +1048,12 @@ function actionsFor(row) {
     out.push(action("remove", Glyph.remove, "Remove this " + tabNoun(row.kind) + "  (x)", true))
   }
   return out
+}
+
+// What Enter does to a container.
+function primaryVerb(container) {
+  if (container.paused) return "unpause"
+  return container.up ? "stop" : "start"
 }
 
 // Whether a row offers a verb at all — a running container has no remove
@@ -1242,13 +1275,13 @@ function itemKey(item) {
 // order, gone ones drop out. heldKeys null means no hold.
 function holdOrder(sections, heldKeys) {
   if (!heldKeys) return sections
-  var rank = {}
+  var rank = Object.create(null)
   for (var i = 0; i < heldKeys.length; i++) rank[heldKeys[i]] = i
   var out = []
   for (var s = 0; s < (sections || []).length; s++) {
     var section = sections[s]
     var items = (section.items || section.containers || []).slice()
-    var natural = {}
+    var natural = Object.create(null)
     for (var n = 0; n < items.length; n++) natural[itemKey(items[n])] = n
     items.sort(function(a, b) {
       var ra = rank[itemKey(a)], rb = rank[itemKey(b)]
@@ -1287,7 +1320,7 @@ function reconcilePlan(currentKeys, nextRows) {
   var next = nextRows || []
   var ops = []
 
-  var wanted = {}
+  var wanted = Object.create(null)
   for (var i = 0; i < next.length; i++) wanted[next[i].key] = true
 
   for (var r = keys.length - 1; r >= 0; r--) {

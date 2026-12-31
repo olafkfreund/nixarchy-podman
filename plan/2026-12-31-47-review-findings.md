@@ -118,9 +118,13 @@ Revert the PR, or keep the 1.1.0 pin.
 
 ## Deviations
 
-None yet.
+- Step 1: `project` stays the shortened display text, because the sanitising tests rely
+  on it; a new `group` field holds the full name for grouping.
 
 ## Evidence
+
+- 1 red: `node tests/run.js` → 175 passed, 7 failed (tests/model/targets.test.js)
+- 1: `node tests/run.js` → 182 passed, 0 failed
 
 ## Review triage
 
