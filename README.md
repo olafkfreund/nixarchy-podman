@@ -4,8 +4,9 @@ A native Podman manager for the [Omarchy](https://omarchy.org/) shell, packaged 
 and [nixarchy](https://github.com/olafkfreund/nixarchy).
 
 **[See it in action →](https://olafkfreund.github.io/nixarchy-podman/)** — the showcase site, with the full tour.
+What changed in each version is on the [releases page](https://github.com/olafkfreund/nixarchy-podman/releases).
 
-![The full-screen menu: moving with j, stopping a container with enter](docs/img/demo.gif)
+![The full-screen menu: moving with j, stopping and starting a container with enter, and filtering with /](docs/img/demo.gif)
 
 Containers, images, volumes and networks on four tabs, without opening a terminal and
 without reaching for the mouse if you would rather not. There are two ways in, with the

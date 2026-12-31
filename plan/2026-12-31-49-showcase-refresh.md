@@ -120,11 +120,19 @@ Revert the PR; the old captures come back with it.
 
 ## Deviations
 
-None yet.
+- Step 2: the "still running" picture needs one container that ignores the stop signal. It was made by hand in the VM; `AGENTS.md` says how.
+- Step 2: the VM's desktop crashed twice while recording and changing theme (the risk named above). Those takes were redone.
+- Step 3: `docs/usage.md` links its one picture by full address, because the page is read both on GitHub and on the site. It shows once this is merged.
 
 ## Evidence
 
 - 1: `docs/capture.sh --setup`, then `--teardown`, in the VM → container, image, volume and network lists the same before and after; `podman stop demo-shop-web` takes 0.4 s
 - 2: `each image and a frame sheet of each recording looked at` → only `demo-*` objects and their two base images; `du -sb docs/img` is 5.0 MB
+- 3: `jekyll build` → builds; no missing image, 4 videos with `controls`; `nix flake check` → all checks passed
+- O1: `git diff --stat master -- docs/img` → all 21 older files replaced, one theme except `themes.png`, which shows two on purpose
+- O2: docs/index.md
+- O3: `captures taken in a throwaway VM` → nothing of the owner's on it; the VM is deleted
+- O4: `grep og:image` in the built page → https://olafkfreund.github.io/nixarchy-podman/img/social.png; releases linked in README.md and docs/index.md
+- O5: `du -sb docs/img` → 5.0 MB
 
 ## Review triage

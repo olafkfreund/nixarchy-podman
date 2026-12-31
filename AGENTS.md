@@ -80,22 +80,25 @@ Caveats:
 
 ## Retaking the captures
 
-Real captures only, and never of anything but the plugin and `demo-*` objects:
+Real captures only, taken in a throwaway VM, never on the owner's desktop: the menu is
+see-through, and a restart of the shell there interrupts them.
 
-1. Snapshot `podman ps -a` / `images` / `volume ls` / `network ls`, and back up
-   `~/.config/omarchy/shell.json` and `~/.config/omarchy/extensions/omarchy-menu.jsonc`.
-2. `docs/capture.sh --setup`, then `--unhealthy`. Setup refuses if any demo name
-   already exists, and records what it creates; teardown removes only that record. Open a new, empty workspace
-   (`hyprctl dispatch 'hl.dsp.focus({ workspace = "31" })'`), and park the pointer
-   off-screen so no tooltip lands in frame.
-3. Drive the surface with keys, then `docs/capture.sh --shot NAME X,Y WxH` to crop it.
-   Filter to `demo` on Images and Volumes: unfiltered, they show the owner's own images
-   and volumes. Recordings: `wl-screenrec --low-power=off -m 30 -g "X,Y WxH"`, then
-   encode to WebM (VP9, `-crf 40`) and MP4 (H.264, `-crf 28`).
-4. Look at every image and a frame sheet of every video before committing.
-5. `docs/capture.sh --teardown`, restore both config files, and diff the snapshot:
-   it must be identical apart from `demo-*`. Videos get `controls` (they autoplay and
-   loop, so people need a way to stop them).
+1. `nixarchy-vm create NAME --template nixarchy-desktop`, start it, and wait until
+   `omarchy-shell shell ping` answers. Copy the build in as under "Verifying live".
+   The VM's home is lost when it restarts. Use one theme (Osaka Jade) and the default
+   text size for everything, and raise `idle.lock` and `idle.screensaver` in `shell.json`.
+2. Run `docs/capture.sh --setup` from a unit that stays (`systemd-run --user
+   -p RemainAfterExit=yes -p KillMode=process`): containers started from a session that
+   ends lose their monitor process. Setup refuses if any demo name already exists, and
+   records what it creates; teardown removes only that record.
+3. Park the pointer in the corner so no tooltip lands in frame, drive the surface with
+   `wtype`, and take stills with `grim`. For the "still running" picture, add a container
+   that ignores the stop signal (`sleep infinity` on its own).
+4. Record in RGB, or the colours wash out: `wf-recorder -c libx264rgb -r 30`. Encode to
+   WebM (VP9, `-crf 40`) and MP4 (H.264, `-crf 28`), tagged bt709. The VM draws in
+   software and its desktop can crash; throw that take away and restart the VM.
+5. Look at every image and a frame sheet of every video before committing. Videos get
+   `controls` (they autoplay and loop, so people need a way to stop them).
 
 ## Rules
 
