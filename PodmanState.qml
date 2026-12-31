@@ -44,11 +44,16 @@ Singleton {
 
   // ------------------------------------------------------------------ state
 
-  // Which tab the most recently used view shows. Only a polling hint (stats
-  // for containers, sizes for volumes); each view keeps its own tab.
-  property string hintTab: "containers"
+  // How many open views show each tab: stats are polled while one shows
+  // containers, sizes while one shows volumes. Counted, not a shared hint, so
+  // a view that closes or moves on cannot stop another one's polling (#47).
+  property var tabViews: ({})
+  function shows(key) { return (root.tabViews[key] || 0) > 0 }
 
-  property var containers: []
+  // Every container; `containers` is what the setting shows. A prune reads
+  // this one, so it can name the stopped ones that are hidden (#47).
+  property var allContainers: []
+  readonly property var containers: Model.shownContainers(allContainers, showStopped)
   property var images: []
   property var volumes: []
   property var networks: []
@@ -83,9 +88,13 @@ Singleton {
 
   // ------------------------------------------------------------------- tabs
 
-  // A view moved to `key`: poll for what it now shows.
-  function tabChanged(key) {
-    root.hintTab = key
+  // A view went from showing one tab to another; "" is not showing any.
+  function tabChanged(from, to) {
+    var next = Object.assign({}, root.tabViews)
+    if (from) next[from] = Math.max(0, (next[from] || 0) - 1)
+    if (to) next[to] = (next[to] || 0) + 1
+    root.tabViews = next
+    if (!to) return
     refreshResources()
     refreshUsage()
     // Stats are gated on this tab, so returning to it asks at once rather
@@ -106,7 +115,7 @@ Singleton {
     // podman stats samples every running container, and the settings text
     // promises that cost only while the panel is open. It buys nothing while
     // Images, Volumes or Networks is on screen (#21).
-    if (hintTab !== "containers") return
+    if (!shows("containers")) return
     if (counts.running === 0) return
     statsProcess.running = true
   }
@@ -120,7 +129,7 @@ Singleton {
     if (!imagesProcess.running) imagesProcess.running = true
     if (!volumesProcess.running) volumesProcess.running = true
     if (!networksProcess.running) networksProcess.running = true
-    if (root.hintTab === "volumes") refreshVolumeSizes()
+    if (shows("volumes")) refreshVolumeSizes()
   }
 
   function refreshUsage() {
@@ -197,7 +206,7 @@ Singleton {
 
   function toggleContainer(container) {
     if (!container) return
-    runAction([container.id], container.up ? "stop" : "start")
+    runAction([container.id], Model.primaryVerb(container))
   }
 
   function restartContainer(container) {
@@ -208,6 +217,8 @@ Singleton {
   // button asks first and builds its own command (#19); a scripted caller
   // cannot answer a dialog, so this path stays direct.
   function stopEverything() {
+    // Nobody to tell here, so the next view says it.
+    if (root.busy) { root.pendingResult = Model.BUSY_TEXT; return }
     var ids = []
     for (var i = 0; i < containers.length; i++) {
       if (containers[i].up) ids.push(containers[i].id)
@@ -258,13 +269,11 @@ Singleton {
   readonly property string containerFormat:
     "{\"ID\":{{json .ID}},\"Names\":{{json .Names}},\"Image\":{{json .Image}}," +
     "\"State\":{{json .State}},\"Status\":{{json .Status}},\"Labels\":{{json .Labels}}," +
-    "\"Ports\":{{json .Ports}}}"
+    "\"Ports\":{{json .Ports}},\"Pod\":{{json .Pod}}}"
 
   Process {
     id: listProcess
-    command: root.showStopped
-      ? ["sh", "-c", "set -o pipefail; podman ps --all --format '" + root.containerFormat + "' | head -c 1M"]
-      : ["sh", "-c", "set -o pipefail; podman ps --format '" + root.containerFormat + "' | head -c 1M"]
+    command: ["sh", "-c", "set -o pipefail; podman ps --all --format '" + root.containerFormat + "' | head -c 1M"]
     stdout: StdioCollector { id: listOut; waitForEnd: true }
     stderr: StdioCollector { id: listErr; waitForEnd: true }
 
@@ -280,7 +289,7 @@ Singleton {
         // poll on their own timers and may still be succeeding; blanking them
         // here flashed the whole panel empty on one bad tick (#21). Each
         // clears itself when its own query fails.
-        root.containers = []
+        root.allContainers = []
         root.stats = ({})
         return
       }
@@ -288,7 +297,7 @@ Singleton {
       root.daemonReachable = true
       root.permissionDenied = false
 
-      root.containers = Model.normalizeContainers(Model.parseJsonLines(listOut.text))
+      root.allContainers = Model.normalizeContainers(Model.parseJsonLines(listOut.text))
       root.refreshStats()
     }
   }
@@ -318,13 +327,13 @@ Singleton {
     }
   }
 
-  // One shell, two questions: the whole list, then the names `prune` would
-  // take. Podman decides what counts as unused, so the panel never has to.
+  // One shell, two questions: the whole list, then the names nothing uses. Podman decides what counts as unused, so the panel never has to.
   Process {
     id: volumesProcess
     command: ["sh", "-c",
       "set -o pipefail; { podman volume ls --format '{\"Name\":{{json .Name}},\"Driver\":{{json .Driver}}," +
-      "\"Mountpoint\":{{json .Mountpoint}},\"Labels\":{{json .Labels}}}' || exit 1; echo '#UNUSED'; " +
+      "\"Mountpoint\":{{json .Mountpoint}},\"Labels\":{{json .Labels}}," +
+      "\"Anonymous\":{{json .Anonymous}}}' || exit 1; echo '#UNUSED'; " +
       "podman volume ls --filter dangling=true --format '{{.Name}}'; } | head -c 1M"]
     stdout: StdioCollector { id: volumesOut; waitForEnd: true }
 
@@ -387,12 +396,13 @@ Singleton {
       // useful thing the panel can say, so it says it verbatim.
       // Not commandSucceeded: this is plain argv with no head, so there is no
       // pipeline to truncate and any non-zero code is a real refusal (#21).
-      if (code !== 0) root.pendingResult = Model.errorText(actionErr.text)
+      // Success clears it: a "still running" left by stopAll is over.
+      root.pendingResult = code !== 0 ? Model.errorText(actionErr.text) : ""
       // Nothing open and no bar: do not poll just because an action ended.
       if (root.active || root.background) root.refresh()
       root.refreshResources()
       root.refreshUsage()
-      if (root.hintTab === "volumes") root.volumeSizes = []
+      if (root.shows("volumes")) root.volumeSizes = []
     }
   }
 

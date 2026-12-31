@@ -59,8 +59,8 @@ test("a row looks up the tag under it, not the first tag of its image", () => {
 
 test("removing a tagged row removes that tag, by reference, never with -f", () => {
   eq(Model.removeCommand("images", "localhost/demo/shop:latest"),
-    ["podman", "rmi", "localhost/demo/shop:latest"])
-  eq(Model.removeCommand("images", "cccccccccccc"), ["podman", "rmi", "cccccccccccc"])
+    ["podman", "rmi", "--no-prune", "localhost/demo/shop:latest"])
+  eq(Model.removeCommand("images", "cccccccccccc"), ["podman", "rmi", "--no-prune", "cccccccccccc"])
   eq(Model.removeCommand("images", "-rf"), null)
   eq(Model.removeCommand("images", "--all"), null)
   eq(Model.removeCommand("images", "a b"), null)

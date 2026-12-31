@@ -434,7 +434,8 @@ function normalizeContainer(raw) {
     service: sanitize(labelValue(raw && raw.Labels, "com.docker.compose.service"), 32),
     ports: hostPorts(raw && raw.Ports).slice(0, 6),
     up: isUp(state),
-    paused: state === "paused"
+    paused: state === "paused",
+    inPod: trim(raw && raw.Pod) !== ""
   }
   container.failing = isFailing(container)
   container.alerting = isAlerting(container)
@@ -524,6 +525,8 @@ function normalizeVolume(raw, unused) {
     id: name,
     name: sanitize(anonymous ? shortId(name) : name, 96),
     anonymous: anonymous,
+    // Podman's own word, never the guess above, decides what a prune deletes.
+    prunable: (raw && raw.Anonymous) === true,
     driver: sanitize(raw && raw.Driver, 24),
     mountpoint: trim(raw && raw.Mountpoint),
     project: sanitize(composeProject(labels), 32),
@@ -1083,100 +1086,92 @@ function copyValue(kind, item) {
 
 // ---------------------------------------------------------------- commands
 
+// Said when an action cannot start because another has not finished (#47).
+var BUSY_TEXT = "Another action is still running. Try again when it has finished."
+
+// Podman takes a unique part of a volume's name, so `volume rm data` deletes
+// data-prod once data is gone. `volume exists` wants the whole name (#47).
+var REMOVE_VOLUME = "podman volume exists \"$1\" || { echo \"no volume named $1\" >&2; exit 1; }; " +
+  "exec podman volume rm \"$1\""
+
 function removeCommand(kind, id) {
   if (kind === "containers") return isContainerId(id) ? ["podman", "rm", id] : null
   // By reference for a tagged row: Podman refuses `rmi <id>` on an image with
-  // more than one tag, and a row stands for one tag (issue #6).
-  if (kind === "images") return isContainerId(id) || isImageReference(id) ? ["podman", "rmi", id] : null
-  if (kind === "volumes") return isVolumeName(id) ? ["podman", "volume", "rm", id] : null
+  // more than one tag, and a row stands for one tag (issue #6). --no-prune:
+  // otherwise untagged parents nobody named go too (#47).
+  if (kind === "images") return isContainerId(id) || isImageReference(id) ? ["podman", "rmi", "--no-prune", id] : null
+  if (kind === "volumes") return isVolumeName(id) ? ["sh", "-c", REMOVE_VOLUME, "sh", id] : null
   if (kind === "networks") return isContainerId(id) ? ["podman", "network", "rm", id] : null
   return null
 }
 
-// Only what nothing uses: no --all on containers or volumes, and never a forced
-// rm/rmi. The -f here only skips Podman's own prompt; the panel has asked.
+// A prune removes the targets its question counted, by name, and never with -f:
+// `podman ... prune` takes whatever is unused by the time you answer, and what
+// it takes differs between Podman 5 and 6 (#47).
 var PRUNE = {
-  containers: {
-    label: "Remove stopped",
-    args: ["podman", "container", "prune", "-f"],
-    message: "Remove every stopped container?"
-  },
-  images: {
-    label: "Prune unused",
-    args: ["podman", "image", "prune", "-a", "-f"],
-    message: "Remove every image that no container is using?"
-  },
-  volumes: {
-    label: "Prune unused",
-    args: ["podman", "volume", "prune", "-f"],
-    message: "Remove every volume that no container is using? Whatever is stored in them goes with them."
-  },
-  networks: {
-    label: "Prune unused",
-    args: ["podman", "network", "prune", "-f"],
-    message: "Remove every network that no container is using?"
+  containers: { label: "Remove stopped", noun: "stopped container", args: ["podman", "rm", "--ignore"] },
+  images: { label: "Prune unused", noun: "unused image", args: ["podman", "rmi", "--no-prune"] },
+  volumes: { label: "Prune anonymous", noun: "unused anonymous volume", args: ["podman", "volume", "rm"] },
+  networks: { label: "Prune unused", noun: "unused network", args: ["podman", "network", "rm"] }
+}
+
+function pruneLabel(tabKey) {
+  return PRUNE[tabKey] ? PRUNE[tabKey].label : ""
+}
+
+// {args, message, label}, or null when there is nothing to take.
+// opts: {showStopped, filter}.
+function pruneSpec(tabKey, list, opts) {
+  var targets = pruneTargets(tabKey, list)
+  if (targets.length === 0) return null
+  return {
+    args: PRUNE[tabKey].args.concat(targets.map(itemKey)),
+    message: pruneMessage(tabKey, list, opts),
+    label: PRUNE[tabKey].label
   }
 }
 
-function pruneSpec(tabKey) {
-  return PRUNE[tabKey] || null
-}
-
-// What `container prune` removes. Not "not up": a paused container is not
-// running, and Podman's prune leaves it alone (#14).
+// Not "not up": a paused container is not running, and Podman will not remove
+// it (#14).
 var PRUNABLE_STATES = ["exited", "created", "stopped", "configured"]
 
-var PRUNE_NOUN = {
-  containers: "stopped container",
-  images: "unused image",
-  volumes: "unused volume",
-  networks: "unused network"
-}
-
-// What a prune on this tab takes, read from the tab's own unfiltered list, so
-// the question can never disagree with the rows above it.
+// What a prune on this tab takes, read from the tab's own unfiltered list. A
+// container in a pod belongs to the pod, and a volume counts only when Podman
+// itself says it is anonymous: a named one may hold somebody's database (#47).
 function pruneTargets(tabKey, list) {
+  if (!PRUNE[tabKey]) return []
   var items = list || []
   var out = []
   for (var i = 0; i < items.length; i++) {
     var item = items[i]
     var taken = tabKey === "containers"
-      ? PRUNABLE_STATES.indexOf(item.state) !== -1
-      : item.inUse === false
-    if (taken) out.push(item)
+      ? PRUNABLE_STATES.indexOf(item.state) !== -1 && !item.inPod
+      : item.inUse === false && (tabKey !== "volumes" || item.prunable)
+    if (taken && removeCommand(tabKey, itemKey(item))) out.push(item)
   }
   return out
 }
 
 // The prune question names what goes: in #10 one keypress and one confirm
 // removed five real containers behind a question that named none (#14).
-// opts: {showStopped, filter}.
 function pruneMessage(tabKey, list, opts) {
   var o = opts || {}
-  var spec = pruneSpec(tabKey)
-  var noun = PRUNE_NOUN[tabKey]
-  if (!spec || !noun) return ""
-  var filterNote = o.filter ? " The filter does not limit a prune." : ""
-
-  // Hidden stopped containers are not in the list, and no count stands in
-  // for them: podman system df's total minus active also counts paused
-  // containers, which the prune keeps, so it overstated (#14, seen on razer).
-  if (tabKey === "containers" && o.showStopped === false) {
-    return "Remove every " + noun + "? They are hidden because Show stopped containers is off." + filterNote
-  }
-
   var targets = pruneTargets(tabKey, list)
-  if (targets.length === 0) return spec.message + filterNote
+  if (targets.length === 0) return ""
 
   var names = []
   for (var i = 0; i < targets.length && i < 3; i++) names.push(targets[i].name || targets[i].id)
   var rest = targets.length - names.length
   var named = rest > 0 ? names.join(", ") + " and " + rest + " more" : names.join(", ")
-  var warning = ""
-  if (tabKey === "volumes") warning = targets.length === 1
+  var note = ""
+  if (tabKey === "volumes") note = targets.length === 1
     ? " Whatever is stored in it goes with it."
     : " Whatever is stored in them goes with them."
-  return "Remove " + plural(targets.length, noun) + ": " + named + "?" + warning + filterNote
+  if (tabKey === "containers" && o.showStopped === false) {
+    note = " They are hidden because Show stopped containers is off."
+  }
+  if (o.filter) note += " The filter does not limit a prune."
+  return "Remove " + plural(targets.length, PRUNE[tabKey].noun) + ": " + named + "?" + note
 }
 
 // Every running container at once, named like a prune (#14): the question
@@ -1207,17 +1202,17 @@ function stopAllSpec(containers) {
   }
 }
 
-// One definition of "prunable", shared with the question that names what
-// goes: pruneTargets. df is a fast path for the disk-backed tabs only -- on
-// containers it counts paused ones as reclaimable where prune leaves them
-// alone (#14), so that tab trusts the list and nothing else. Never live on a
-// tab that is already clean.
-function canPrune(tabKey, usage, items) {
-  if (tabKey !== "containers") {
-    var entry = usageFor(usage, tabKey)
-    if (entry && entry.reclaimableBytes > 0) return true
-  }
-  return pruneTargets(tabKey, items || []).length > 0
+// One definition of "prunable", shared with the question: pruneTargets. Not
+// `system df`, which counts things a prune leaves alone (#14, #47).
+function canPrune(tabKey, items) {
+  return pruneTargets(tabKey, items).length > 0
+}
+
+// What the Containers tab, the counts and the bar see. The list itself always
+// holds every container, so a prune can name the hidden ones (#47).
+function shownContainers(containers, showStopped) {
+  var list = containers || []
+  return showStopped ? list : list.filter(function(c) { return c.up })
 }
 
 function removeMessage(kind, item) {

@@ -78,7 +78,9 @@ FocusScope {
     return root.podman.containers
   }
   readonly property string usageLine: Model.usageText(root.podman.usage, tab, items)
-  readonly property bool prunable: Model.canPrune(tab, root.podman.usage, items)
+  // Every container, hidden or not: a prune ignores what is shown (#14, #47).
+  readonly property var pruneItems: tab === "containers" ? root.podman.allContainers : items
+  readonly property bool prunable: Model.canPrune(tab, pruneItems)
 
   property var pendingCommand: null
   property string confirmMessage: ""
@@ -118,7 +120,9 @@ FocusScope {
   // A new action starts: the old message no longer applies.
   Connections {
     target: root.podman
-    function onBusyChanged() { if (root.podman.busy) root.errorMessage = "" }
+    function onBusyChanged() {
+      if (root.podman.busy || root.errorMessage === Model.BUSY_TEXT) root.errorMessage = ""
+    }
     function onPendingResultChanged() { root.takeResult() }
   }
 
@@ -128,6 +132,28 @@ FocusScope {
     root.errorMessage = root.podman.pendingResult
     root.podman.pendingResult = ""
   }
+
+  // The one thing this view tells the shared state about its tab. It follows
+  // `shown`, so a closed popup asks for nothing (#47).
+  readonly property string polledTab: root.shown ? root.tab : ""
+  property string reportedTab: ""
+  onPolledTabChanged: reportTab(polledTab)
+  Component.onDestruction: reportTab("")
+  function reportTab(key) {
+    if (key === root.reportedTab) return
+    var from = root.reportedTab
+    root.reportedTab = key
+    root.podman.tabChanged(from, key)
+  }
+
+  // An action needs the one action process. Says so rather than doing nothing.
+  function refusedBusy() {
+    if (!root.podman.busy) return false
+    root.errorMessage = Model.BUSY_TEXT
+    return true
+  }
+
+  onHelpOpenChanged: if (helpOpen) keyCatcher.forceActiveFocus()
 
   function setTab(key) {
     if (!Model.isTabKey(key) || key === root.tab) return
@@ -140,7 +166,6 @@ FocusScope {
     filterField.text = ""
     root.tab = key
     root.errorMessage = ""
-    root.podman.tabChanged(key)
   }
 
   Connections {
@@ -166,8 +191,6 @@ FocusScope {
     closeConfirm()
     root.shown = true
     setTab(defaultTab)
-    // Not skipped when the tab is unchanged: the polling hint is shared.
-    root.podman.tabChanged(root.tab)
     root.takeResult()
     Qt.callLater(function() { keyCatcher.forceActiveFocus() })
   }
@@ -183,7 +206,7 @@ FocusScope {
 
   function toggleSection(sectionKey) {
     var action = Model.sectionAction(Model.sectionByKey(sections, sectionKey))
-    if (action) root.podman.runAction(action.ids, action.verb)
+    if (action && !refusedBusy()) root.podman.runAction(action.ids, action.verb)
   }
 
   // Every row's buttons come from Model.actionsFor, so this is the one place
@@ -194,25 +217,28 @@ FocusScope {
     if (verb === "logs") { root.podman.viewLogs(id); root.closeRequested(); return }
     if (verb === "shell") { root.podman.openShell(id); root.closeRequested(); return }
     if (verb === "remove") { askRemove(kind, id); return }
-    if (verb === "start" || verb === "stop" || verb === "restart") root.podman.runAction([id], verb)
+    if (refusedBusy()) return
+    if (verb === "start" || verb === "stop" || verb === "restart" || verb === "unpause") root.podman.runAction([id], verb)
   }
 
   function activateRow() {
     if (!cursorActive || !cursorRow) return
-    if (root.tab === "containers") root.podman.toggleContainer(cursorItem)
+    if (root.tab === "containers") { if (!refusedBusy()) root.podman.toggleContainer(cursorItem) }
     else dispatch(root.tab, cursorRow.id, "copy")
   }
 
   // ---------------------------------------------------------- confirmation
 
   function ask(command, message, label) {
-    if (!command) return
+    if (!command || refusedBusy()) return
     root.pendingCommand = command
     root.confirmMessage = message
     root.confirmLabel = label
     // Cancel is the default answer to every question asked here.
     root.confirmIndex = 0
     root.confirmOpen = true
+    // A question opened by mouse leaves the keys in the filter otherwise (#47).
+    keyCatcher.forceActiveFocus()
   }
 
   function askRemove(kind, id) {
@@ -223,14 +249,11 @@ FocusScope {
   }
 
   function askPrune() {
-    var spec = Model.pruneSpec(root.tab)
-    if (!spec || !root.prunable) return
-    // Named from the unfiltered list: a prune ignores the filter (#14).
-    var list = root.tab === "containers" ? root.podman.containers : root.items
-    ask(spec.args, Model.pruneMessage(root.tab, list, {
+    var spec = Model.pruneSpec(root.tab, root.pruneItems, {
       showStopped: root.podman.showStopped,
       filter: root.filterText
-    }), spec.label)
+    })
+    if (spec) ask(spec.args, spec.message, spec.label)
   }
 
   function askStopAll() {
@@ -249,7 +272,8 @@ FocusScope {
   function confirmAccepted() {
     var command = root.pendingCommand
     closeConfirm()
-    root.podman.runCommand(command)
+    // The other surface, or the bar's IPC, may have started one meanwhile.
+    if (!refusedBusy()) root.podman.runCommand(command)
   }
 
   // -------------------------------------------------------------- keyboard
@@ -294,12 +318,9 @@ FocusScope {
     if (key === "c") { dispatch(root.tab, cursorRow.id, "copy"); return }
 
     if (root.tab !== "containers" || !cursorItem) return
-    // The row buttons grey out while an action is in flight; the keys did not,
-    // so a second press was swallowed with no sign it had been (#21).
-    if (root.podman.busy) return
     if (key === "o") { root.podman.viewLogs(cursorItem.id); root.closeRequested() }
     else if (key === "s") { if (cursorItem.up) { root.podman.openShell(cursorItem.id); root.closeRequested() } }
-    else if (key === "r") root.podman.restartContainer(cursorItem)
+    else if (key === "r") { if (!refusedBusy()) root.podman.restartContainer(cursorItem) }
     else if (key === "n") root.podman.copyText(cursorItem.name)
   }
 
@@ -460,7 +481,7 @@ FocusScope {
           id: tabStrip
           width: parent.width
           current: root.tab
-          counts: root.tabCounts
+          counts: root.podman.tabCounts
           alerting: root.podman.counts.alerting > 0
           foreground: root.foreground
           fontFamily: root.fontFamily
@@ -651,7 +672,7 @@ FocusScope {
             bordered: true
             iconText: Model.Glyph.prune
             iconSize: Style.font.iconSmall
-            text: Model.pruneSpec(root.tab) ? Model.pruneSpec(root.tab).label : ""
+            text: Model.pruneLabel(root.tab)
             tooltipText: "Reclaim what nothing is using  (p)"
             foreground: root.prunable ? root.foreground : root.dim
             fontFamily: root.fontFamily

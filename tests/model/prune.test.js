@@ -24,7 +24,7 @@ test("images, volumes and networks take what Podman says is unused", () => {
   ])
   eq(Model.pruneTargets("images", images).map(i => i.name), ["localhost/demo/tools:latest"])
 
-  const volumes = Model.normalizeVolumes([volumeRow({ Name: "demo-cache" }), volumeRow({ Name: "demo-empty" })], ["demo-empty"])
+  const volumes = Model.normalizeVolumes([volumeRow({ Name: "demo-cache", Anonymous: true }), volumeRow({ Name: "demo-empty", Anonymous: true })], ["demo-empty"])
   eq(Model.pruneTargets("volumes", volumes).map(v => v.name), ["demo-empty"])
 
   const networks = Model.normalizeNetworks([
@@ -44,10 +44,10 @@ test("the question counts and names what goes, three names then the rest", () =>
 })
 
 test("a volume prune still warns that the data goes with it", () => {
-  const one = Model.normalizeVolumes([volumeRow({ Name: "demo-empty" })], ["demo-empty"])
+  const one = Model.normalizeVolumes([volumeRow({ Name: "demo-empty", Anonymous: true })], ["demo-empty"])
   eq(Model.pruneMessage("volumes", one, {}),
-    "Remove 1 unused volume: demo-empty? Whatever is stored in it goes with it.")
-  const two = Model.normalizeVolumes([volumeRow({ Name: "a" }), volumeRow({ Name: "b" })], ["a", "b"])
+    "Remove 1 unused anonymous volume: demo-empty? Whatever is stored in it goes with it.")
+  const two = Model.normalizeVolumes([volumeRow({ Name: "a", Anonymous: true }), volumeRow({ Name: "b", Anonymous: true })], ["a", "b"])
   ok(Model.pruneMessage("volumes", two, {}).endsWith("Whatever is stored in them goes with them."))
 })
 
@@ -57,17 +57,53 @@ test("an active filter is called out, because a prune ignores it", () => {
   ok(Model.pruneMessage("containers", containers(), { filter: "" }).indexOf("filter") === -1)
 })
 
-// No number while they are hidden: on razer, system df's total minus active
-// said 2 where the prune takes 1, because a paused container is not active.
-test("hidden stopped containers are named as hidden, never counted", () => {
-  const running = [make("web", "shop", "running")]
-  eq(Model.pruneMessage("containers", running, { showStopped: false }),
-    "Remove every stopped container? They are hidden because Show stopped containers is off.")
+// The list always holds every container (#47), so hidden ones can be named.
+test("hidden stopped containers are named, and said to be hidden", () => {
+  const all = [make("web", "shop", "running"), make("db", "shop", "exited")]
+  eq(Model.pruneMessage("containers", all, { showStopped: false }),
+    "Remove 1 stopped container: db? They are hidden because Show stopped containers is off.")
+  eq(Model.canPrune("containers", all), true)
+  eq(Model.shownContainers(all, false).map(c => c.name), ["web"])
+  eq(Model.shownContainers(all, true).length, 2)
+  eq(Model.counts(Model.shownContainers([all[1]], false)).total, 0, "hideWhenEmpty still sees none")
 })
 
-test("nothing to name falls back to the plain question rather than claiming zero", () => {
-  eq(Model.pruneMessage("images", [], {}), Model.pruneSpec("images").message)
-  eq(Model.pruneMessage("networks", null, {}), Model.pruneSpec("networks").message)
+test("nothing to take is no question at all", () => {
+  eq(Model.pruneSpec("images", [], {}), null)
+  eq(Model.pruneSpec("networks", null, {}), null)
+})
+
+// The question and the command are one list (#47): `podman ... prune` would take
+// whatever is unused by the time you answer.
+test("a prune removes exactly what it counted, on every tab", () => {
+  eq(Model.pruneSpec("containers", containers(), {}).args,
+    ["podman", "rm", "--ignore", "db", "migrate", "job", "old1", "old2"])
+  const images = Model.normalizeImages([
+    imageRow({ ID: "aaaaaaaaaaaa", Repository: "x/one", Tag: "1" }),
+    imageRow({ ID: "aaaaaaaaaaaa", Repository: "x/two", Tag: "2" }),
+    imageRow({ ID: "bbbbbbbbbbbb", Repository: "x/app", Tag: "<none>" }),
+    imageRow({ ID: "cccccccccccc", Repository: "x/live", Tag: "1", Containers: "1" })
+  ])
+  eq(Model.pruneSpec("images", images, {}).args, ["podman", "rmi", "--no-prune", "x/one:1", "x/two:2", "bbbbbbbbbbbb"])
+  const nets = Model.normalizeNetworks([networkRow({ ID: "aaa2", Name: "demo" })], ["demo"])
+  eq(Model.pruneSpec("networks", nets, {}).args, ["podman", "network", "rm", "aaa2"])
+})
+
+test("a volume prune takes only what Podman itself calls anonymous", () => {
+  const hex = "a".repeat(64), anon = "b".repeat(64)
+  const names = [hex, anon, "labelled", "data"]
+  const volumes = Model.normalizeVolumes([
+    volumeRow({ Name: hex, Anonymous: false }),
+    volumeRow({ Name: anon, Anonymous: true }),
+    volumeRow({ Name: "labelled", Labels: "com.docker.volume.anonymous=", Anonymous: false }),
+    volumeRow({ Name: "data" })
+  ], names)
+  eq(Model.pruneSpec("volumes", volumes, {}).args, ["podman", "volume", "rm", anon])
+})
+
+test("a stopped container in a pod is left to its pod", () => {
+  const list = [make("ab1", "", "exited", { Pod: "b469ec08544c" }), make("ab2", "", "exited", { Pod: "" })]
+  eq(Model.pruneSpec("containers", list, {}).args, ["podman", "rm", "--ignore", "ab2"])
 })
 
 // Stopping every running container at once asks the same kind of question a
