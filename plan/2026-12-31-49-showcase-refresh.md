@@ -125,5 +125,6 @@ None yet.
 ## Evidence
 
 - 1: `docs/capture.sh --setup`, then `--teardown`, in the VM → container, image, volume and network lists the same before and after; `podman stop demo-shop-web` takes 0.4 s
+- 2: `each image and a frame sheet of each recording looked at` → only `demo-*` objects and their two base images; `du -sb docs/img` is 5.0 MB
 
 ## Review triage
