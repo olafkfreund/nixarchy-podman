@@ -1,5 +1,5 @@
 ---
-status: draft
+status: approved
 issue: 47
 spec: spec/2026-12-31-47-review-findings.md
 reviewers:
