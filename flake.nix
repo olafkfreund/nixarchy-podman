@@ -128,6 +128,19 @@
                 exit 1
               fi
 
+              # A binding to a property that does not exist is undefined, not an
+              # error: 1.1.0 lost its tab counts to one (#47). Only this message
+              # -- without the shell's own modules the rest of the lint is noise.
+              ${pkgs.qt6.qtdeclarative}/bin/qmllint \
+                -I ${pkgs.qt6.qtdeclarative}/${pkgs.qt6.qtbase.qtQmlPrefix} \
+                ${plugin}/*.qml > lint 2>&1 || true
+              if ! grep -q '\[unqualified\]\|\[import\]' lint; then
+                echo "qmllint did not run:" >&2; cat lint >&2; exit 1
+              fi
+              if grep -E 'Member "[^"]+" not found on type' lint; then
+                echo "a binding to a property that does not exist, above" >&2; exit 1
+              fi
+
               # The pipefail rule, by the two invariants a grep can assert exactly:
               # every head-bounded pipeline carries pipefail, and nothing tests a
               # bare exit 0 -- a truncating head exits 141 (#21).
