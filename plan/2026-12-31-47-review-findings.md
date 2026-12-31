@@ -120,11 +120,41 @@ Revert the PR, or keep the 1.1.0 pin.
 
 - Step 1: `project` stays the shortened display text, because the sanitising tests rely
   on it; a new `group` field holds the full name for grouping.
+- Step 2: `podman volume rm data` was seen to delete `data-prod`, so removing one volume
+  checks `podman volume exists` first. A prune passes full names Podman just listed.
+- Step 2: `pruneMessage` stays a function of its own, called by `pruneSpec`, because the
+  tests read it directly.
+- Step 5: two more captures were wrong and are retaken, outside `files:`:
+  `docs/img/popup-volumes.png` (button label) and `docs/img/shortcuts.png` (the `p` line).
+  They were taken in the VM, in the same theme, so the owner's shell was left alone.
+  `confirm-prune.png` is still right. `rec-popup` shows the old `p` line for its last
+  second; it already showed older wording on other lines and is left.
+- The desktop checks ran in a disposable nixarchy-desktop VM, not on the owner's desktop.
 
 ## Evidence
 
 - 1 red: `node tests/run.js` → 175 passed, 7 failed (tests/model/targets.test.js)
 - 1: `node tests/run.js` → 182 passed, 0 failed
+- 2 red: `node tests/run.js` → 175 passed, 10 failed
+- 2: `node tests/run.js` → 184 passed, 0 failed
+- 2: `the plugin's own list templates and argv against Podman 6.2.1 in a VM` → 12 checks, all pass
+- 3: `tests/qml-load.sh` → PASS: plugin QML compiles
+- 3: `popup and menu driven by key and mouse in a VM` → O5 to O10 below
+- 4 red: `nix build .#checks.x86_64-linux.default with the 1.1.0 binding` → Member "tabCounts" not found on type "PodmanView"
+- 4: `nix flake check` → pass
+- 5: `nix flake check --all-systems --no-build` → pass
+- 5: `omarchy plugin validate` on the built package → exit 0
+- O1: `VM: rmi --no-prune of the untagged busybox row` → it went, busybox:latest stayed
+- O2: tests/model/targets.test.js
+- O3: `VM: a container stopped, a volume and a network created after the question` → all three stayed
+- O4: `VM: 64-hex named volume, data-prod, stopped pod member` → all stayed
+- O5: `VM: showStopped off, p` → count 1 of 1 running, question names demo-slow and says it is hidden
+- O6: `VM: popup and menu` → counts on all four tabs; check red with the old binding
+- O7: `VM: second enter during a 10 s stop` → "Another action is still running", logs and shell stay on
+- O8: `VM: text in the filter, trash clicked, right, enter` → the question was answered, container removed
+- O9: `VM: menu open, popup closed, IPC tab IMAGES` → 4 stats polls in 7 s before and after; 0 with all closed
+- O10: `VM: enter on a paused container` → unpause, exit 0, running; its row has no remove button
+- O11: ResourceList.qml
 
 ## Review triage
 
@@ -134,3 +164,9 @@ Revert the PR, or keep the 1.1.0 pin.
 - codex-plan r1 F3 row buttons and IPC while busy => fixed (plan/2026-12-31-47-review-findings.md)
 - codex-plan r1 F4 one tab registration per view => fixed (plan/2026-12-31-47-review-findings.md)
 - codex-plan r1 F5 row shape and argv tests => fixed (plan/2026-12-31-47-review-findings.md)
+- agy-diff r1: not obtained (denied_actions: the prompt named a path outside the repository)
+- agy-diff r2: 4 findings
+- agy-diff r2 F1 reset() showed the old tab before the default one, starting its polls => fixed (PodmanView.qml)
+- agy-diff r2 F2 hostPorts, indexStats and indexUsage still used {} => fixed (Model.js)
+- agy-diff r2 F3 the shortcut sheet still said "everything unused" => fixed (Model.js)
+- agy-diff r2 F4 evidence for steps 2-5 and one capture missing => fixed (plan/2026-12-31-47-review-findings.md)

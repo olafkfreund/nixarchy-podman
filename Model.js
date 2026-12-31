@@ -98,7 +98,7 @@ var SHORTCUTS = [
   { group: "Containers", keys: "n", text: "Copy its name" },
 
   { group: "Clean up", keys: "x", text: "Remove whatever the cursor is on" },
-  { group: "Clean up", keys: "p", text: "Prune everything unused on this tab" },
+  { group: "Clean up", keys: "p", text: "Prune this tab, after asking" },
 
   { group: "Panel", keys: "c", text: "Copy the id, or a volume's mount path" },
   { group: "Panel", keys: "enter", text: "Copy, on the image, volume and network tabs" },
@@ -381,7 +381,7 @@ function isAlerting(container) {
 }
 
 function hostPorts(ports) {
-  var seen = {}
+  var seen = Object.create(null)
   var out = []
   var parts = String(ports || "").split(",")
   for (var i = 0; i < parts.length; i++) {
@@ -638,7 +638,7 @@ function memUsed(usage) {
 }
 
 function indexStats(rawList) {
-  var out = {}
+  var out = Object.create(null)
   var list = rawList || []
   for (var i = 0; i < list.length; i++) {
     var row = list[i]
@@ -665,7 +665,7 @@ var USAGE_TYPE = {
 }
 
 function indexUsage(rawList) {
-  var out = {}
+  var out = Object.create(null)
   var list = rawList || []
   for (var i = 0; i < list.length; i++) {
     var row = list[i]
@@ -1168,7 +1168,7 @@ function pruneMessage(tabKey, list, opts) {
     ? " Whatever is stored in it goes with it."
     : " Whatever is stored in them goes with them."
   if (tabKey === "containers" && o.showStopped === false) {
-    note = " They are hidden because Show stopped containers is off."
+    note = (targets.length === 1 ? " It is" : " They are") + " hidden because Show stopped containers is off."
   }
   if (o.filter) note += " The filter does not limit a prune."
   return "Remove " + plural(targets.length, PRUNE[tabKey].noun) + ": " + named + "?" + note

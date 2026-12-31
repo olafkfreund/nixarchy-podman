@@ -61,7 +61,7 @@ test("an active filter is called out, because a prune ignores it", () => {
 test("hidden stopped containers are named, and said to be hidden", () => {
   const all = [make("web", "shop", "running"), make("db", "shop", "exited")]
   eq(Model.pruneMessage("containers", all, { showStopped: false }),
-    "Remove 1 stopped container: db? They are hidden because Show stopped containers is off.")
+    "Remove 1 stopped container: db? It is hidden because Show stopped containers is off.")
   eq(Model.canPrune("containers", all), true)
   eq(Model.shownContainers(all, false).map(c => c.name), ["web"])
   eq(Model.shownContainers(all, true).length, 2)

@@ -189,8 +189,9 @@ FocusScope {
     root.errorMessage = ""
     helpOpen = false
     closeConfirm()
-    root.shown = true
+    // The tab first: showing the old one, even briefly, starts its polls.
     setTab(defaultTab)
+    root.shown = true
     root.takeResult()
     Qt.callLater(function() { keyCatcher.forceActiveFocus() })
   }
