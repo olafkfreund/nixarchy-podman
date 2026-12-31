@@ -124,4 +124,6 @@ None yet.
 
 ## Evidence
 
+- 1: `docs/capture.sh --setup`, then `--teardown`, in the VM → container, image, volume and network lists the same before and after; `podman stop demo-shop-web` takes 0.4 s
+
 ## Review triage
