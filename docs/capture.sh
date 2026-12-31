@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Stages throwaway Podman objects for the showcase captures in docs/img, and
-# removes them again. Run it on the desktop the captures are taken on.
+# removes them again. Run it in a throwaway VM; AGENTS.md describes that.
 #
 #   docs/capture.sh --setup      create the demo objects (refuses if any exist)
 #   docs/capture.sh --unhealthy  make demo-unhealthy report unhealthy now
@@ -24,11 +24,15 @@ img_dir="$(cd "$(dirname "$0")" && pwd)/img"
 project=demo-shop
 tag_app=localhost/demo/shop:latest
 tag_tool=localhost/demo/tools:latest
-containers=(demo-shop-web demo-shop-db demo-shop-migrate demo-unhealthy)
+containers=(demo-shop-web demo-shop-db demo-shop-migrate demo-unhealthy demo-paused demo-anon)
 volumes=(demo-cache demo-empty)
 network=demo-net
 # One line per created object, "kind name", read back by --teardown.
 state="${XDG_RUNTIME_DIR:-/tmp}/nixarchy-podman-capture.state"
+
+# Stops as soon as it is asked. A bare `sleep` ignores the stop signal as PID 1,
+# so every stop in a recording would wait out Podman's 10 seconds.
+idle=(sh -c 'trap "exit 0" TERM; sleep infinity & wait')
 
 made() { echo "$1 $2" >>"$state"; }
 
@@ -76,17 +80,24 @@ setup() {
 
   local label="com.docker.compose.project=$project"
   podman run -d --name demo-shop-web --label "$label" --network "$network" \
-    -v demo-cache:/cache "$tag_app" sleep infinity >/dev/null && made container demo-shop-web
+    -v demo-cache:/cache "$tag_app" "${idle[@]}" >/dev/null && made container demo-shop-web
   podman run -d --name demo-shop-db --label "$label" --network "$network" \
-    "$tag_app" sleep infinity >/dev/null && made container demo-shop-db
+    "$tag_app" "${idle[@]}" >/dev/null && made container demo-shop-db
   # A one-off job that failed, for the "Exited (1)" row.
   podman run --name demo-shop-migrate --label "$label" "$tag_app" \
     sh -c 'echo "migration 0042 failed: column already exists" >&2; exit 1' || true
   made container demo-shop-migrate
   # A health check that always fails, for the red glyph.
   podman run -d --name demo-unhealthy --health-cmd false \
-    --health-interval 1h --health-retries 1 "$tag_app" sleep infinity >/dev/null &&
+    --health-interval 1h --health-retries 1 "$tag_app" "${idle[@]}" >/dev/null &&
     made container demo-unhealthy
+  podman run -d --name demo-paused "$tag_app" "${idle[@]}" >/dev/null && made container demo-paused
+  podman pause demo-paused >/dev/null
+  # An anonymous volume nothing uses, the only kind a volume prune takes. It
+  # outlives the container that asked for it.
+  podman create --name demo-anon -v /data "$tag_app" >/dev/null && made container demo-anon
+  made volume "$(podman inspect -f '{{(index .Mounts 0).Name}}' demo-anon)"
+  podman rm demo-anon >/dev/null
 }
 
 unhealthy() {
@@ -103,9 +114,11 @@ teardown() {
     while read -r kind name; do
       [ "$kind" = "$want" ] || continue
       case $kind in
-        container) podman rm -f -t 0 "$name" >/dev/null 2>&1 || true ;;
+        container) podman rm -f -v -t 0 "$name" >/dev/null 2>&1 || true ;;
         network) podman network rm "$name" >/dev/null 2>&1 || true ;;
-        volume) podman volume rm "$name" >/dev/null 2>&1 || true ;;
+        # `volume rm` accepts part of a name, so a volume already gone must not
+        # match a longer one (#47).
+        volume) ! podman volume exists "$name" || podman volume rm "$name" >/dev/null 2>&1 || true ;;
         image|base) podman rmi "$name" >/dev/null 2>&1 || true ;;
       esac
     done <"$state"

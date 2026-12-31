@@ -6,13 +6,14 @@ layout: home
 Podman for the [Omarchy](https://omarchy.org) shell on
 [nixarchy](https://olafkfreund.github.io/nixarchy/): your containers, images, volumes
 and networks on the bar and on a key.
+[See what is new in each release](https://github.com/olafkfreund/nixarchy-podman/releases).
 
 <figure class="shot">
-  <video controls autoplay muted loop playsinline preload="metadata" aria-label="Recording of the full-screen Podman menu stopping a container">
+  <video controls autoplay muted loop playsinline preload="metadata" aria-label="Recording of the full-screen Podman menu: stopping and starting a container, filtering, and switching tabs">
     <source src="img/rec-menu.webm" type="video/webm">
     <source src="img/rec-menu.mp4" type="video/mp4">
   </video>
-  <figcaption>The full-screen menu, driven from the keyboard: <kbd>j</kbd> to a container, <kbd>enter</kbd> to stop it, and it drops to the bottom as it stops.</figcaption>
+  <figcaption>The full-screen menu, driven from the keyboard: <kbd>j</kbd> to a container, <kbd>enter</kbd> to stop it and again to start it, <kbd>/</kbd> to filter, and <kbd>1</kbd> to <kbd>4</kbd> for the tabs.</figcaption>
 </figure>
 
 ## Who it is for
@@ -88,6 +89,10 @@ done, and does not need the widget to be in the bar at all.
   <figcaption>The full-screen menu over your desktop: the same tabs, drawn larger, holding the keyboard.</figcaption>
 </figure>
 <figure class="shot">
+  <img src="img/menu-images.png" alt="The full-screen menu on the Images tab" loading="lazy">
+  <figcaption>The Images tab in the full-screen menu: what nothing uses comes first, biggest at the top.</figcaption>
+</figure>
+<figure class="shot">
   <video controls autoplay muted loop playsinline preload="metadata" aria-label="Recording of opening Podman from the Omarchy menu">
     <source src="img/rec-omarchy-menu.webm" type="video/webm">
     <source src="img/rec-omarchy-menu.mp4" type="video/mp4">
@@ -119,9 +124,37 @@ done, and does not need the widget to be in the bar at all.
 </figure>
 </div>
 <figure class="shot">
+  <video controls autoplay muted loop playsinline preload="metadata" aria-label="Recording of pruning volumes: the anonymous one goes, the named one stays">
+    <source src="img/rec-prune.webm" type="video/webm">
+    <source src="img/rec-prune.mp4" type="video/mp4">
+  </video>
+  <figcaption>Cleaning up: <kbd>p</kbd> on Volumes names the one anonymous volume. It goes; <code>demo-empty</code> is unused too, but it has a name, so it stays.</figcaption>
+</figure>
+<div class="shot-pair">
+<figure class="shot">
+  <img src="img/prune-volumes.png" alt="Prune question on the Volumes tab, naming one anonymous volume" loading="lazy">
+  <figcaption>A volume prune takes anonymous volumes only, and says that their contents go too.</figcaption>
+</figure>
+<figure class="shot">
+  <img src="img/prune-hidden.png" alt="Prune question naming a stopped container that is hidden" loading="lazy">
+  <figcaption>Hiding stopped containers? The question still names them, and says why you cannot see them.</figcaption>
+</figure>
+</div>
+<figure class="shot">
   <img src="img/podman-refuses.png" alt="Podman refusing to remove an image in use" loading="lazy">
   <figcaption>Removing an image a container still uses: the question warns Podman will refuse, and when it does, its own reason is shown.</figcaption>
 </figure>
+
+<div class="shot-pair">
+<figure class="shot">
+  <img src="img/busy.png" alt="A message that another action is still running" loading="lazy">
+  <figcaption>One action at a time: ask for a second and it tells you the first is still running.</figcaption>
+</figure>
+<figure class="shot">
+  <img src="img/paused.png" alt="A paused container in the list" loading="lazy">
+  <figcaption>A paused container says so, and <kbd>enter</kbd> unpauses it.</figcaption>
+</figure>
+</div>
 
 ## Why it is built this way
 
@@ -137,6 +170,10 @@ done, and does not need the widget to be in the bar at all.
 
 ## A tour
 
+<figure class="shot">
+  <img src="img/themes.png" alt="The same popup in a dark and a light theme" loading="lazy">
+  <figcaption>It takes its colours from your Omarchy theme: Osaka Jade on the left, Catppuccin Latte on the right.</figcaption>
+</figure>
 <figure class="shot">
   <video controls autoplay muted loop playsinline preload="metadata" aria-label="Recording of the bar popup">
     <source src="img/rec-popup.webm" type="video/webm">
@@ -198,6 +235,6 @@ troubleshooting and removal. The source is at
 
 ---
 
-*Every image on this page is the real plugin on a real machine, driven from the
-keyboard. It was captured with throwaway `demo-*` containers, volumes and networks,
-which were removed afterwards. Nothing else on the machine was changed.*
+*Every image on this page is the real plugin, version 1.1.1, driven from the keyboard on
+a nixarchy desktop in a throwaway virtual machine, with `demo-*` containers, volumes and
+networks made for the purpose.*

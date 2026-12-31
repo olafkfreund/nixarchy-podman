@@ -179,6 +179,8 @@ Both surfaces use the same keys. Press `?` inside either to see them all.
 | Volumes | Unused **anonymous** ones | Named ones, used or not. Remove those one at a time with `x` |
 | Networks | Those no container uses | Podman's own `podman` network |
 
+![The question a volume prune asks: it names the one anonymous volume](https://olafkfreund.github.io/nixarchy-podman/img/prune-volumes.png)
+
 A prune ignores the filter, and the question says so when one is set. Something that
 becomes unused while the question is open is left for next time, and something that is
 back in use is refused by Podman.
