@@ -127,6 +127,7 @@ Revert the PR; the old captures come back with it.
 ## Evidence
 
 - 1: `docs/capture.sh --setup`, then `--teardown`, in the VM → container, image, volume and network lists the same before and after; `podman stop demo-shop-web` takes 0.4 s
+- 1: `teardown against a fake podman, with one recorded volume already gone` → it is skipped, not matched by part of its name
 - 2: `each image and a frame sheet of each recording looked at` → only `demo-*` objects and their two base images; `du -sb docs/img` is 5.0 MB
 - 3: `jekyll build` → builds; no missing image, 4 videos with `controls`; `nix flake check` → all checks passed
 - O1: `git diff --stat master -- docs/img` → all 21 older files replaced, one theme except `themes.png`, which shows two on purpose
@@ -136,3 +137,10 @@ Revert the PR; the old captures come back with it.
 - O5: `du -sb docs/img` → 5.0 MB
 
 ## Review triage
+
+- agy-diff r1: not obtained (agy_settings_changed: the run was marked failed after its answer was written)
+
+Its answer was read as leads and checked by the manager. Two were right and are fixed in
+`docs/capture.sh`: teardown could match another volume by part of a name, and could leave the
+anonymous volume behind if setup stopped halfway. One is older and not part of this task:
+`AGENTS.md` still says the menu is scaled 1.45x in its layout table and follow-ups.

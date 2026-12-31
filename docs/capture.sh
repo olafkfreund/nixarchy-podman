@@ -114,9 +114,11 @@ teardown() {
     while read -r kind name; do
       [ "$kind" = "$want" ] || continue
       case $kind in
-        container) podman rm -f -t 0 "$name" >/dev/null 2>&1 || true ;;
+        container) podman rm -f -v -t 0 "$name" >/dev/null 2>&1 || true ;;
         network) podman network rm "$name" >/dev/null 2>&1 || true ;;
-        volume) podman volume rm "$name" >/dev/null 2>&1 || true ;;
+        # `volume rm` accepts part of a name, so a volume already gone must not
+        # match a longer one (#47).
+        volume) ! podman volume exists "$name" || podman volume rm "$name" >/dev/null 2>&1 || true ;;
         image|base) podman rmi "$name" >/dev/null 2>&1 || true ;;
       esac
     done <"$state"
