@@ -1,5 +1,5 @@
 ---
-status: draft
+status: approved
 issue: 49
 tiers:
   1: "light — one demo script, checked by running it"
