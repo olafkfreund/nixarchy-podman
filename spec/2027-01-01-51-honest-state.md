@@ -1,5 +1,5 @@
 ---
-status: draft
+status: approved
 issue: 51
 intent: intent/2027-01-01-51-honest-state.md
 ---
