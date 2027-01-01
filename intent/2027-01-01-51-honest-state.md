@@ -1,5 +1,5 @@
 ---
-status: draft
+status: approved
 issue: 51
 author: olafkfreund
 ---
@@ -64,7 +64,6 @@ Connecting to other hosts (1.2.0), changing them (1.3.0), and new features.
 
 ## Open questions
 
-1. When an action passes 5 minutes, should the plugin stop it, or leave it running
-   and only stop waiting? **Recommended: leave it running.** A large image removal
-   can be slow for good reasons, and stopping it halfway is worse than waiting. The
-   price is that a second action can then start beside it.
+None. Decided by the owner on 2027-01-01: an action that passes 5 minutes is left
+running. The plugin only stops waiting and says the result is unknown. A second
+action can then start beside it.
